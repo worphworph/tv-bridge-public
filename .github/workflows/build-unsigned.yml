@@ -37,12 +37,39 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Cache Gradle dependencies and public build state
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-cleanup: on-success
+          dependency-graph: disabled
+          build-scan-publish: false
       - uses: actions/checkout@v4
         with:
           repository: gorhill/uBlock
           ref: 0bfe527faaf1a204d893c1431ee18e915055c173
           path: upstream-ubo
           persist-credentials: false
+      - name: Fingerprint Rust and Android NDK toolchains
+        id: rust-toolchain
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$NDK/source.properties"
+          echo "id=$( { rustc -Vv; cargo -V; cat "$NDK/source.properties"; } | sha256sum | cut -d ' ' -f1 )" >> "$GITHUB_OUTPUT"
+      - name: Restore bounded Rust cache
+        continue-on-error: true
+        id: rust-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/adblock-jni/target
+          key: tvbridge-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-toolchain.outputs.id }}-0bfe527faaf1a204d893c1431ee18e915055c173-${{ hashFiles('rust/adblock-jni/Cargo.toml') }}-${{ hashFiles('rust/adblock-jni/src/**', 'rust/adblock-jni/tests/**', 'rust/adblock-jni/tools/**', 'rust/adblock-jni/build.rs', 'android/BridgeScriptletPlan.js') }}
+          restore-keys: |
+            tvbridge-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-toolchain.outputs.id }}-0bfe527faaf1a204d893c1431ee18e915055c173-${{ hashFiles('rust/adblock-jni/Cargo.toml') }}-
       - name: Assemble pinned scriptlets and run native tests
         run: |
           node rust/adblock-jni/tools/assemble-scriptlets.mjs upstream-ubo "$RUNNER_TEMP/scriptlets.json" "$RUNNER_TEMP/bridge_frame_scriptlets.js" android/BridgeScriptletPlan.js
@@ -66,11 +93,35 @@ jobs:
           TVBRIDGE_SCRIPTLET_BUNDLE="$RUNNER_TEMP/scriptlets.json" cargo build --manifest-path rust/adblock-jni/Cargo.toml --release --target aarch64-linux-android
           mkdir -p upstream/app/src/main/jniLibs/arm64-v8a/
           cp rust/adblock-jni/target/aarch64-linux-android/release/libtvbridge_adblock.so upstream/app/src/main/jniLibs/arm64-v8a/
+      - name: Bound Rust cache size
+        id: rust-cache-size
+        run: |
+          set -euo pipefail
+          total=0
+          for path in "$HOME/.cargo/registry/index" "$HOME/.cargo/registry/cache" "$HOME/.cargo/git/db" rust/adblock-jni/target; do
+            if [ -d "$path" ]; then
+              size=$(du -sk "$path" | cut -f1)
+              total=$((total + size))
+            fi
+          done
+          echo "Rust cache size: ${total} KiB"
+          if [ "$total" -le 2097152 ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Save bounded Rust cache
+        continue-on-error: true
+        if: success() && github.ref == 'refs/heads/main' && steps.rust-cache-size.outputs.ok == 'true' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-primary-key != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/adblock-jni/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Build unsigned Android APK
         working-directory: upstream
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleGenericGeckoIncludedDebug -PenableAbiSplits
+          ./gradlew :app:assembleGenericGeckoIncludedDebug -PenableAbiSplits --build-cache
       - name: Preserve unsigned candidate before Android tests
         id: preserve
         run: |
@@ -95,7 +146,7 @@ jobs:
           (cd diagnostic && sha256sum *.apk > SHA256SUMS)
       - name: Run Android tests
         working-directory: upstream
-        run: ./gradlew :app:testGenericGeckoIncludedDebugUnitTest :app:common:testDebugUnitTest -PenableAbiSplits
+        run: ./gradlew :app:testGenericGeckoIncludedDebugUnitTest :app:common:testDebugUnitTest -PenableAbiSplits --no-build-cache
       - name: Verify unsigned package and record reproducible provenance
         run: |
           set -euo pipefail

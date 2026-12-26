@@ -239,6 +239,9 @@ app = replace(app, '    override fun onActivityResumed(activity: Activity) {}', 
         if (activity is MainActivity) com.phlox.tvwebbrowser.activity.main.BridgeEngineSelection.showNotice(activity)
     }''')
 s = settings.read_text()
+# Retain TV Bro's required visible attribution in About.
+s = replace(s, 'Row.Link(Key.LINK_SOURCE, string(R.string.settings_source_code), URL_SOURCE)',
+    'Row.Link(Key.LINK_SOURCE, "TV Bridge uses TV Bro source code", URL_SOURCE)')
 s = replace(s, '    enum class Key {\n', '    enum class Key {\n        TV_BRIDGE_SETUP,\n        TV_BRIDGE_ENGINE,\n')
 s = replace(s, '            else -> when (row.key) {\n', '''            else -> when (row.key) {
                 Key.TV_BRIDGE_ENGINE -> {
@@ -1556,6 +1559,27 @@ for name in ('ColorResourcesLoaderCreator.java','ColorResourcesTableCreator.java
     (color_package/name).write_bytes((here/name).read_bytes())
 for name in ('ColorResourcesLoader-LICENSE.txt','ColorResourcesLoader-NOTICE.txt'):
     (root/'app/src/main/assets'/name).write_bytes((here/name).read_bytes())
+# Ship original license texts and expose upstream sources in the existing About -> third-party notices.
+import json
+notices_dir = root/'app/src/main/assets/notices'
+license_dir = notices_dir/'licenses'
+license_dir.mkdir(parents=True, exist_ok=True)
+for name in ('TV-Bro-LICENSE.md','uBlock-Origin-LICENSE.txt','Brave-adblock-rust-MPL-2.0.txt'):
+    (license_dir/name).write_bytes((here.parent/'LICENSES'/name).read_bytes())
+(license_dir/'TV-Bridge-GPL-3.0.txt').write_bytes((here.parent/'LICENSE').read_bytes())
+(notices_dir/'tvbridge-public.json').write_text(json.dumps([
+    {'id':'tvbridge-source','name':'TV Bridge','license':'GPL-3.0-or-later','licenseFile':'TV-Bridge-GPL-3.0.txt',
+     'url':'https://github.com/worphworph/tv-bridge-public','note':'Corresponding source and build instructions; third-party notices retain their original terms.'},
+    {'id':'tvbridge-tvbro','name':'TV Bro','license':'TV Bro license','licenseFile':'TV-Bro-LICENSE.md',
+     'copyright':'Copyright (c) 2019, Fedir Tsapana','url':'https://github.com/truefedex/tv-bro/tree/c432d0453da605a25fc23dc3ba5c41f789b8100c',
+     'note':'TV Bridge uses TV Bro source code.'},
+    {'id':'tvbridge-ubo','name':'uBlock Origin','license':'GPL-3.0-or-later','licenseFile':'uBlock-Origin-LICENSE.txt',
+     'copyright':'Copyright (C) 2019-present Raymond Hill','url':'https://github.com/gorhill/uBlock/tree/0bfe527faaf1a204d893c1431ee18e915055c173',
+     'includes':'Selected 19 scriptlets and their required helpers.'},
+    {'id':'tvbridge-brave','name':'Brave adblock-rust','license':'MPL-2.0','licenseFile':'Brave-adblock-rust-MPL-2.0.txt',
+     'url':'https://crates.io/crates/adblock/0.13.7','includes':'Native ad-blocking engine, version 0.13.7.'}
+], ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+
 for variant, name in [('values','bridge_native_colors.xml'), ('values-pl','bridge_native_colors_pl.xml')]:
     target = root/'app/src/main/res'/variant/'bridge_native_colors.xml'
     target.parent.mkdir(parents=True, exist_ok=True)

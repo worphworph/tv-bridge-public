@@ -90,6 +90,9 @@ jobs:
           with zipfile.ZipFile(apk) as z:
               assert z.testzip() is None
               assert 'lib/arm64-v8a/libtvbridge_adblock.so' in z.namelist()
+              assert 'assets/notices/tvbridge-public.json' in z.namelist()
+              for name in ('TV-Bro-LICENSE.md','uBlock-Origin-LICENSE.txt','Brave-adblock-rust-MPL-2.0.txt','TV-Bridge-GPL-3.0.txt'):
+                  assert 'assets/notices/licenses/'+name in z.namelist(),name
               for f in ('assets/third-party/ChangeDetection-Apache-2.0.txt','assets/third-party/KMPwright-MIT.txt'):
                   assert f in z.namelist(),f
           roots=[pathlib.Path('upstream/app/build/test-results/testGenericGeckoIncludedDebugUnitTest'),

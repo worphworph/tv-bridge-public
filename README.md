@@ -2,7 +2,7 @@
 
 TV Bridge is an Android TV browser derived from [TV Bro](https://github.com/truefedex/tv-bro) with its own name, application ID, and artwork.
 
-**Private staging candidate: not yet ready for publication or installation.** This repository contains a source-only overlay and a generic Cloudflare relay. It has no device-specific factory endpoint, device token, signing key, production deployment configuration, old private workflows, or private build artifacts.
+**Unsigned source build; not an installable release until independently signed.** This repository contains a source-only overlay and a generic Cloudflare relay. It has no device-specific factory endpoint, device token, signing key, production deployment configuration, old private workflows, or private build artifacts.
 
 ## Build
 
@@ -12,4 +12,4 @@ The bridge can be paired via the existing in-app setup screen using the user's c
 
 ## Third-party notices
 
-TV Bro's original copyright and redistribution terms are included in `LICENSES/TV-Bro-LICENSE.md`. The scriptlet build pins uBlock Origin source; its GPL license is included in `LICENSES/uBlock-Origin-LICENSE.txt`. Third-party notices for KMPwright, Change Detection and ColorResourcesLoader are retained under `android/`. Licensing and attribution of the combined distribution must be reviewed before public release.
+TV Bro's original copyright and redistribution terms are included in `LICENSES/TV-Bro-LICENSE.md`. The scriptlet build pins uBlock Origin source; its GPL license is included in `LICENSES/uBlock-Origin-LICENSE.txt`. Third-party notices for KMPwright, Change Detection and ColorResourcesLoader are retained under `android/`. The original TV Bridge contributions in this public source snapshot are provided under GNU GPL version 3 or later (see `LICENSE`); material from third parties retains its original copyright, license, and other applicable terms. See [third-party notices and source locations](THIRD_PARTY.md).

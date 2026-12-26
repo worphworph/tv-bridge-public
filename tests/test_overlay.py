@@ -122,7 +122,7 @@ class OverlayTests(unittest.TestCase):
         app:layout_constraintStart_toStartOf="parent" />''')
         (a.parent/'BrowserShell.kt').write_text('    interface Host {\n    fun showPage()')
         settings=a.parent/'SettingsNavigator.kt'
-        settings.write_text('    enum class Key {\n            else -> when (row.key) {\n    private fun advancedSections(): List<Section> {\n        val sections = arrayListOf(Section(null, listOf(\n')
+        settings.write_text('Row.Link(Key.LINK_SOURCE, string(R.string.settings_source_code), URL_SOURCE)\n    enum class Key {\n            else -> when (row.key) {\n    private fun advancedSections(): List<Section> {\n        val sections = arrayListOf(Section(null, listOf(\n')
         engine=root/'app/common/src/main/java/com/phlox/tvwebbrowser/webengine/WebEngine.kt'
         engine.parent.mkdir(parents=True,exist_ok=True)
         engine.write_text('    fun evaluateJavascript(script: String)\n    fun restoreState(savedInstanceState: Any)')
@@ -503,6 +503,12 @@ observer.observe(doc, { childList: true, subtree: true, attributes: true, attrib
             if __import__('shutil').which('node'):
                 subprocess.run(['node','--check',str(root/'app/src/main/assets/tvbridge/document.js')],check=True,capture_output=True)
             self.assertIn('Key.TV_BRIDGE_SETUP', (a.parent/'SettingsNavigator.kt').read_text())
+            self.assertIn('TV Bridge uses TV Bro source code', (a.parent/'SettingsNavigator.kt').read_text())
+            notices=root/'app/src/main/assets/notices'
+            for name in ('TV-Bro-LICENSE.md','uBlock-Origin-LICENSE.txt','Brave-adblock-rust-MPL-2.0.txt','TV-Bridge-GPL-3.0.txt'):
+                self.assertTrue((notices/'licenses'/name).is_file(), name)
+            self.assertIn('uBlock Origin', (notices/'tvbridge-public.json').read_text())
+
             self.assertIn('BridgeSetupActivity::class.java', (a.parent/'SettingsNavigator.kt').read_text())
             self.assertIn('android:exported="false" android:label="TV Bridge Setup"',b.read_text())
             self.assertIn('BridgeRuntime.attach(this',a.read_text())

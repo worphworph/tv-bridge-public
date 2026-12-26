@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_loaded_tabs">Loaded tabs</string>
+    <string name="bridge_loaded_tabs_summary">Maximum loaded pages including the active tab. Older tabs reload when selected. Playback and linked windows stay loaded when necessary. Android can free memory sooner.</string>
+</resources>

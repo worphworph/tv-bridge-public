@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_navigation_target">Otwieraj linki i wyniki wyszukiwania w</string>
+    <string name="bridge_navigation_target_summary">Pasek adresu, wyszukiwanie, zakładki i linki własnej strony startowej. Jawne otwieranie nowych kart pozostaje bez zmian.</string>
+    <string name="bridge_navigation_default">Domyślnie (dotychczasowe działanie)</string>
+    <string name="bridge_navigation_current">Bieżącej karcie</string>
+    <string name="bridge_navigation_new">Nowej karcie</string>
+</resources>

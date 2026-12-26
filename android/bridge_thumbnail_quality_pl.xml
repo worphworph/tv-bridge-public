@@ -1,0 +1,10 @@
+<resources>
+    <string name="bridge_thumb_section">Podglądy kart</string>
+    <string name="bridge_thumb_resolution">Rozdzielczość</string>
+    <string name="bridge_thumb_depth">Głębia kolorów</string>
+    <string name="bridge_thumb_lossless">Kompresja bezstratna</string>
+    <string name="bridge_thumb_lossless_summary">Bezstratny WebP (PNG na starszym Androidzie). Wyłącz, aby regulować kompresję.</string>
+    <string name="bridge_thumb_quality">Jakość kompresji</string>
+    <string name="bridge_thumb_budget">Szacowane zużycie zasobów</string>
+    <string name="bridge_thumb_budget_summary">%1$s MiB RAM na odczytany podgląd · do %2$s MiB na plik. Rozmiar pliku zależy od strony. Przechwycenie obrazu może wymagać dodatkowej pamięci.</string>
+</resources>

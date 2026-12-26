@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_pin_tab">Pin tab</string>
+    <string name="bridge_unpin_tab">Unpin tab</string>
+    <string name="bridge_tab_pinned">Pinned tab</string>
+    <string name="bridge_unpin_first">Unpin this tab before closing it.</string>
+</resources>

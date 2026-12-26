@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_pin_tab">Przypnij kartę</string>
+    <string name="bridge_unpin_tab">Odepnij kartę</string>
+    <string name="bridge_tab_pinned">Przypięta karta</string>
+    <string name="bridge_unpin_first">Przed zamknięciem odepnij tę kartę.</string>
+</resources>

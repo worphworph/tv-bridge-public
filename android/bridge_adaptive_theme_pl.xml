@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_adaptive_theme">Motyw adaptacyjny (eksperymentalny)</string>
+    <string name="bridge_adaptive_theme_summary">Dopasuj kolory interfejsu TV do aktywnej strony. Kolory ręczne pozostają zapisane i wracają po wyłączeniu.</string>
+</resources>

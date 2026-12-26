@@ -1,0 +1,16 @@
+.gradle/
+build/
+target/
+upstream/
+upstream-ubo/
+candidate/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pem
+.env
+.env.*
+!.env.example
+__pycache__/

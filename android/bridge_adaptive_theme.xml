@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_adaptive_theme">Adaptive theme (experimental)</string>
+    <string name="bridge_adaptive_theme_summary">Adapt TV browser controls to the active page. Manual colors are preserved and restored when disabled.</string>
+</resources>

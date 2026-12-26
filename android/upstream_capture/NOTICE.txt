@@ -1,0 +1,7 @@
+Background thumbnail capture sources adapted from Change Detection 3.3
+https://github.com/bernaferrari/ChangeDetection/tree/3.3
+Upstream tree 44bd942fe1dd9921972955bc9de20c93a3d49ead; Apache License 2.0. Original copyright remains with the authors.
+KMPwright core 0.0.2 is the same pinned dependency used by Change Detection 3.3 (MIT).
+TV Bridge adaptations: one viewport instead of full document, selected thumbnail quality,
+no monitoring, text extraction, diagnostics persistence, or scheduler; isolated preview
+profile, memory and cancellation guards, existing TV Bridge network ad blocker and persistence.

@@ -1,0 +1,4 @@
+Color resource table generator adapted from Google Material Components for Android 1.13.0.
+https://github.com/material-components/material-components-android/tree/1.13.0/lib/java/com/google/android/material/color
+Copyright (C) 2021, 2022 The Android Open Source Project.
+Licensed under the Apache License, Version 2.0. Changes: package names and public loader/table entry points for TV Bridge integration.

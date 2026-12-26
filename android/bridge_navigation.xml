@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_navigation_target">Open links and searches in</string>
+    <string name="bridge_navigation_target_summary">Address bar, searches, bookmarks and custom home-page links. Explicit new-tab actions are unchanged.</string>
+    <string name="bridge_navigation_default">Default (existing behaviour)</string>
+    <string name="bridge_navigation_current">Current tab</string>
+    <string name="bridge_navigation_new">New tab</string>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_loaded_tabs">Załadowane karty</string>
+    <string name="bridge_loaded_tabs_summary">Maksymalna liczba załadowanych stron, łącznie z aktywną kartą. Starsze karty wczytują się po wybraniu. Odtwarzanie i powiązane okna pozostają aktywne w razie potrzeby. Android może wcześniej zwolnić pamięć.</string>
+</resources>

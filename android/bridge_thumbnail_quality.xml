@@ -1,0 +1,10 @@
+<resources>
+    <string name="bridge_thumb_section">Tab previews</string>
+    <string name="bridge_thumb_resolution">Resolution</string>
+    <string name="bridge_thumb_depth">Color depth</string>
+    <string name="bridge_thumb_lossless">Lossless compression</string>
+    <string name="bridge_thumb_lossless_summary">Lossless WebP (PNG on older Android). Turn off for adjustable compression.</string>
+    <string name="bridge_thumb_quality">Compression quality</string>
+    <string name="bridge_thumb_budget">Estimated resource use</string>
+    <string name="bridge_thumb_budget_summary">%1$s MiB RAM per decoded preview · up to %2$s MiB per file. Encoded size varies by page. The preview renderer uses additional memory.</string>
+</resources>

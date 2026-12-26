@@ -1,0 +1,5 @@
+<resources>
+    <string name="bridge_transfer_receiving">Receiving %1$d%% · %2$s / %3$s</string>
+    <string name="bridge_transfer_verifying">Verifying file…</string>
+    <string name="bridge_transfer_saving">Saving verified file…</string>
+</resources>

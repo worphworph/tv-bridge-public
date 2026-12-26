@@ -1,0 +1,204 @@
+<resources>
+    <string name="bridge_colors_title">Colors</string>
+    <string name="bridge_colors_summary">Profile, full palette and transparency</string>
+    <string name="bridge_colors_controls">Controls</string>
+    <string name="bridge_colors_surfaces">Surfaces</string>
+    <string name="bridge_colors_text_icons">Text and icons</string>
+    <string name="bridge_colors_profiles">Color profiles</string>
+    <string name="bridge_colors_profile_summary">Save, load or remove named profiles</string>
+    <string name="bridge_colors_edit">Edit</string>
+    <string name="bridge_colors_default">Default</string>
+    <string name="bridge_colors_reset_all">Reset all to default</string>
+    <string name="bridge_colors_reset_question">Reset the working colors? Saved profiles are kept.</string>
+    <string name="bridge_colors_unsupported">Custom colors require Android 11 or later. Defaults still work.</string>
+    <string name="bridge_colors_restart">Changes apply after restart</string>
+    <string name="bridge_colors_save">Save</string>
+    <string name="bridge_colors_save_as">Save as profile…</string>
+    <string name="bridge_colors_profile_name">Profile name</string>
+    <string name="bridge_colors_load">Load</string>
+    <string name="bridge_colors_delete">Delete profile</string>
+    <string name="bridge_colors_delete_question">Delete this saved profile? Working colors are kept.</string>
+    <string name="bridge_colors_overwrite_question">Replace this saved profile?</string>
+    <string name="bridge_colors_invalid_name">Use a name of 1–48 characters; the profile limit is 24.</string>
+    <string name="bridge_colors_hex">HEX (#AARRGGBB)</string>
+    <string name="bridge_colors_hex_apply">Set HEX</string>
+    <string name="bridge_colors_invalid_hex">Enter 6 or 8 hexadecimal digits.</string>
+    <string name="bridge_colors_contrast_warning">Low contrast on one preview background; the Colors editor remains readable.</string>
+    <string name="bridge_colors_hue">Hue</string>
+    <string name="bridge_colors_alpha">Opacity</string>
+    <string name="bridge_colors_red">Red</string>
+    <string name="bridge_colors_green">Green</string>
+    <string name="bridge_colors_blue">Blue</string>
+    <string name="bridge_colors_preview">Preview on light and dark backgrounds</string>
+    <string name="bridge_colors_no_profiles">No saved profiles</string>
+    <string name="bridge_colors_draft">Working colors</string>
+    <string name="bridge_colors_loader_failed">Custom colors could not be applied; the default theme is active.</string>
+    <string name="bridge_role_accent">Accent</string>
+    <string name="bridge_role_focus_fill">Focus background</string>
+    <string name="bridge_role_focus_border">Focus border</string>
+    <string name="bridge_role_button">Normal button</string>
+    <string name="bridge_role_selected">Selected / active button</string>
+    <string name="bridge_role_pressed">Pressed button</string>
+    <string name="bridge_role_selection_mark">Selection mark</string>
+    <string name="bridge_role_menu">Popup / menu</string>
+    <string name="bridge_role_panel">Panel / dialog</string>
+    <string name="bridge_role_address_field">Address field background</string>
+    <string name="bridge_role_address_focused">Address field focused background</string>
+    <string name="bridge_role_dimmed_icon">Dimmed icon</string>
+    <string name="bridge_role_toolbar">Toolbar background</string>
+    <string name="bridge_role_tab">Tab background</string>
+    <string name="bridge_role_tab_current">Current tab background</string>
+    <string name="bridge_role_tab_focused">Tab focused background</string>
+    <string name="bridge_role_page">Browser backdrop</string>
+    <string name="bridge_role_header">Header background</string>
+    <string name="bridge_role_text">Primary text</string>
+    <string name="bridge_role_secondary_text">Secondary text</string>
+    <string name="bridge_role_icon">Icon</string>
+    <string name="bridge_role_disabled_icon">Disabled icon</string>
+    <string name="bridge_role_lines">Borders and dividers</string>
+    <color name="bridgetb_color_ds_accent">@color/ds_accent</color>
+    <color name="bridgetb_color_accent">@color/accent</color>
+    <color name="bridgetb_color_ds_control_focused">@color/ds_control_focused</color>
+    <color name="bridgetb_color_ds_surface_focused">@color/ds_surface_focused</color>
+    <color name="bridgetb_color_surface_focused">@color/surface_focused</color>
+    <color name="bridgetb_color_button_focused">@color/button_focused</color>
+    <color name="bridgetb_color_ds_focus">@color/ds_focus</color>
+    <color name="bridgetb_color_button_stroke_focused">@color/button_stroke_focused</color>
+    <color name="bridgetb_color_ds_control">@color/ds_control</color>
+    <color name="bridgetb_color_button">@color/button</color>
+    <color name="bridgetb_color_ds_control_selected">@color/ds_control_selected</color>
+    <color name="bridgetb_color_button_pressed">@color/button_pressed</color>
+    <color name="bridgetb_color_ds_selected">@color/ds_selected</color>
+    <color name="bridgetb_color_ds_menu">@color/ds_menu</color>
+    <color name="bridgetb_color_ds_surface">@color/ds_surface</color>
+    <color name="bridgetb_color_surface">@color/surface</color>
+    <color name="bridgetb_color_ds_bg_chrome">@color/ds_bg_chrome</color>
+    <color name="bridgetb_color_surface_bar">@color/surface_bar</color>
+    <color name="bridgetb_color_ds_tab">@color/ds_tab</color>
+    <color name="bridgetb_color_surface_tab">@color/surface_tab</color>
+    <color name="bridgetb_color_ds_bg_page">@color/ds_bg_page</color>
+    <color name="bridgetb_color_surface_header">@color/surface_header</color>
+    <color name="bridgetb_color_ds_ink">@color/ds_ink</color>
+    <color name="bridgetb_color_on_surface">@color/on_surface</color>
+    <color name="bridgetb_color_ds_ink_faint">@color/ds_ink_faint</color>
+    <color name="bridgetb_color_on_surface_variant">@color/on_surface_variant</color>
+    <color name="bridgetb_color_ds_icon">@color/ds_icon</color>
+    <color name="bridgetb_color_icon">@color/icon</color>
+    <color name="bridgetb_color_icon_disabled">@color/icon_disabled</color>
+    <color name="bridgetb_color_icon_subtle">@color/icon_subtle</color>
+    <color name="bridgetb_color_icon_placeholder">@color/icon_placeholder</color>
+    <color name="bridgetb_color_ds_line">@color/ds_line</color>
+    <color name="bridgetb_color_ds_line_strong">@color/ds_line_strong</color>
+    <color name="bridgetb_color_ds_divider">@color/ds_divider</color>
+    <color name="bridgetb_color_divider">@color/divider</color>
+    <color name="bridgetb_color_divider_strong">@color/divider_strong</color>
+    <color name="bridgetb_color_button_stroke">@color/button_stroke</color>
+    <attr name="bridgeVideoColorDsBgPage" format="color" />
+    <color name="bridge_videotb_color_ds_bg_page">@color/ds_dark_bg_page</color>
+    <attr name="bridgeVideoColorDsBgChrome" format="color" />
+    <color name="bridge_videotb_color_ds_bg_chrome">@color/ds_dark_bg_chrome</color>
+    <attr name="bridgeVideoColorDsSurface" format="color" />
+    <color name="bridge_videotb_color_ds_surface">@color/ds_dark_surface</color>
+    <attr name="bridgeVideoColorDsSurfaceFocused" format="color" />
+    <color name="bridge_videotb_color_ds_surface_focused">@color/ds_dark_surface_focused</color>
+    <attr name="bridgeVideoColorDsTab" format="color" />
+    <color name="bridge_videotb_color_ds_tab">@color/ds_dark_tab</color>
+    <attr name="bridgeVideoColorDsMenu" format="color" />
+    <color name="bridge_videotb_color_ds_menu">@color/ds_dark_menu</color>
+    <attr name="bridgeVideoColorDsControl" format="color" />
+    <color name="bridge_videotb_color_ds_control">@color/ds_dark_control</color>
+    <attr name="bridgeVideoColorDsControlFocused" format="color" />
+    <color name="bridge_videotb_color_ds_control_focused">@color/ds_dark_control_focused</color>
+    <attr name="bridgeVideoColorDsControlSelected" format="color" />
+    <color name="bridge_videotb_color_ds_control_selected">@color/ds_dark_control_selected</color>
+    <attr name="bridgeVideoColorDsLine" format="color" />
+    <color name="bridge_videotb_color_ds_line">@color/ds_dark_line</color>
+    <attr name="bridgeVideoColorDsLineStrong" format="color" />
+    <color name="bridge_videotb_color_ds_line_strong">@color/ds_dark_line_strong</color>
+    <attr name="bridgeVideoColorDsDivider" format="color" />
+    <color name="bridge_videotb_color_ds_divider">@color/ds_dark_divider</color>
+    <attr name="bridgeVideoColorDsInk" format="color" />
+    <color name="bridge_videotb_color_ds_ink">@color/ds_dark_ink</color>
+    <attr name="bridgeVideoColorDsInkFaint" format="color" />
+    <color name="bridge_videotb_color_ds_ink_faint">@color/ds_dark_ink_faint</color>
+    <attr name="bridgeVideoColorDsIcon" format="color" />
+    <color name="bridge_videotb_color_ds_icon">@color/ds_dark_icon</color>
+    <attr name="bridgeTabCurrent" format="color" />
+    <attr name="bridgeTabFocused" format="color" />
+    <color name="bridge_tab_current">@color/ds_surface</color>
+    <color name="bridge_tab_focused">@color/ds_surface_focused</color>
+    <attr name="bridgeAddressField" format="color" />
+    <attr name="bridgeAddressFocused" format="color" />
+    <color name="bridge_address_field">@color/ds_surface</color>
+    <color name="bridge_address_focused">@color/ds_surface_focused</color>
+    <style name="BridgeNativeColorTheme" parent="">
+        <item name="bridgeTabCurrent">@color/bridge_tab_current</item>
+        <item name="bridgeTabFocused">@color/bridge_tab_focused</item>
+        <item name="bridgeAddressField">@color/bridge_address_field</item>
+        <item name="bridgeAddressFocused">@color/bridge_address_focused</item>
+        <item name="tbColorDsAccent">@color/bridgetb_color_ds_accent</item>
+        <item name="tbColorAccent">@color/bridgetb_color_accent</item>
+        <item name="tbColorDsControlFocused">@color/bridgetb_color_ds_control_focused</item>
+        <item name="tbColorDsSurfaceFocused">@color/bridgetb_color_ds_surface_focused</item>
+        <item name="tbColorSurfaceFocused">@color/bridgetb_color_surface_focused</item>
+        <item name="tbColorButtonFocused">@color/bridgetb_color_button_focused</item>
+        <item name="tbColorDsFocus">@color/bridgetb_color_ds_focus</item>
+        <item name="tbColorButtonStrokeFocused">@color/bridgetb_color_button_stroke_focused</item>
+        <item name="tbColorDsControl">@color/bridgetb_color_ds_control</item>
+        <item name="tbColorButton">@color/bridgetb_color_button</item>
+        <item name="tbColorDsControlSelected">@color/bridgetb_color_ds_control_selected</item>
+        <item name="tbColorButtonPressed">@color/bridgetb_color_button_pressed</item>
+        <item name="tbColorDsSelected">@color/bridgetb_color_ds_selected</item>
+        <item name="tbColorDsMenu">@color/bridgetb_color_ds_menu</item>
+        <item name="tbColorDsSurface">@color/bridgetb_color_ds_surface</item>
+        <item name="tbColorSurface">@color/bridgetb_color_surface</item>
+        <item name="tbColorDsBgChrome">@color/bridgetb_color_ds_bg_chrome</item>
+        <item name="tbColorSurfaceBar">@color/bridgetb_color_surface_bar</item>
+        <item name="tbColorDsTab">@color/bridgetb_color_ds_tab</item>
+        <item name="tbColorSurfaceTab">@color/bridgetb_color_surface_tab</item>
+        <item name="tbColorDsBgPage">@color/bridgetb_color_ds_bg_page</item>
+        <item name="tbColorSurfaceHeader">@color/bridgetb_color_surface_header</item>
+        <item name="tbColorDsInk">@color/bridgetb_color_ds_ink</item>
+        <item name="tbColorOnSurface">@color/bridgetb_color_on_surface</item>
+        <item name="tbColorDsInkFaint">@color/bridgetb_color_ds_ink_faint</item>
+        <item name="tbColorOnSurfaceVariant">@color/bridgetb_color_on_surface_variant</item>
+        <item name="tbColorDsIcon">@color/bridgetb_color_ds_icon</item>
+        <item name="tbColorIcon">@color/bridgetb_color_icon</item>
+        <item name="tbColorIconDisabled">@color/bridgetb_color_icon_disabled</item>
+        <item name="tbColorIconSubtle">@color/bridgetb_color_icon_subtle</item>
+        <item name="tbColorIconPlaceholder">@color/bridgetb_color_icon_placeholder</item>
+        <item name="tbColorDsLine">@color/bridgetb_color_ds_line</item>
+        <item name="tbColorDsLineStrong">@color/bridgetb_color_ds_line_strong</item>
+        <item name="tbColorDsDivider">@color/bridgetb_color_ds_divider</item>
+        <item name="tbColorDivider">@color/bridgetb_color_divider</item>
+        <item name="tbColorDividerStrong">@color/bridgetb_color_divider_strong</item>
+        <item name="tbColorButtonStroke">@color/bridgetb_color_button_stroke</item>
+        <item name="bridgeVideoColorDsBgPage">@color/bridge_videotb_color_ds_bg_page</item>
+        <item name="bridgeVideoColorDsBgChrome">@color/bridge_videotb_color_ds_bg_chrome</item>
+        <item name="bridgeVideoColorDsSurface">@color/bridge_videotb_color_ds_surface</item>
+        <item name="bridgeVideoColorDsSurfaceFocused">@color/bridge_videotb_color_ds_surface_focused</item>
+        <item name="bridgeVideoColorDsTab">@color/bridge_videotb_color_ds_tab</item>
+        <item name="bridgeVideoColorDsMenu">@color/bridge_videotb_color_ds_menu</item>
+        <item name="bridgeVideoColorDsControl">@color/bridge_videotb_color_ds_control</item>
+        <item name="bridgeVideoColorDsControlFocused">@color/bridge_videotb_color_ds_control_focused</item>
+        <item name="bridgeVideoColorDsControlSelected">@color/bridge_videotb_color_ds_control_selected</item>
+        <item name="bridgeVideoColorDsLine">@color/bridge_videotb_color_ds_line</item>
+        <item name="bridgeVideoColorDsLineStrong">@color/bridge_videotb_color_ds_line_strong</item>
+        <item name="bridgeVideoColorDsDivider">@color/bridge_videotb_color_ds_divider</item>
+        <item name="bridgeVideoColorDsInk">@color/bridge_videotb_color_ds_ink</item>
+        <item name="bridgeVideoColorDsInkFaint">@color/bridge_videotb_color_ds_ink_faint</item>
+        <item name="bridgeVideoColorDsIcon">@color/bridge_videotb_color_ds_icon</item>
+    </style>
+    <style name="BridgeColorEditorDialog" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:colorBackground">#1B1B1B</item>
+        <item name="colorBackgroundFloating">#1B1B1B</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#D5DCE5</item>
+        <item name="android:textColorHint">#BFC9D5</item>
+        <item name="colorAccent">#75B8FF</item>
+        <item name="colorControlActivated">#75B8FF</item>
+        <item name="colorControlNormal">#D5DCE5</item>
+        <item name="android:windowBackground">#1B1B1B</item>
+    </style>
+    <string name="bridge_colors_recovery_hint">Colors. Hold OK to restore defaults and restart.</string>
+</resources>

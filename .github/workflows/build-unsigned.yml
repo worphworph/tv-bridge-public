@@ -1,0 +1,117 @@
+name: TV Bridge unsigned ARM64 build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tvbridge-unsigned
+  cancel-in-progress: false
+jobs:
+  build:
+    # Intentionally do not consume private-runner minutes during review.
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TV_BRIDGE_EXPERIMENTAL_VPN: '0'
+      TV_BRIDGE_FOREGROUND_DIAGNOSTICS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/*.test.mjs cloud/tests/*.test.mjs android/v59/test_home_focus.mjs
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - uses: actions/checkout@v4
+        with:
+          repository: truefedex/tv-bro
+          ref: c432d0453da605a25fc23dc3ba5c41f789b8100c
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/checkout@v4
+        with:
+          repository: gorhill/uBlock
+          ref: 0bfe527faaf1a204d893c1431ee18e915055c173
+          path: upstream-ubo
+          persist-credentials: false
+      - name: Assemble pinned scriptlets and run native tests
+        run: |
+          node rust/adblock-jni/tools/assemble-scriptlets.mjs upstream-ubo "$RUNNER_TEMP/scriptlets.json" "$RUNNER_TEMP/bridge_frame_scriptlets.js" android/BridgeScriptletPlan.js
+          node --check "$RUNNER_TEMP/bridge_frame_scriptlets.js"
+          TVBRIDGE_SCRIPTLET_BUNDLE="$RUNNER_TEMP/scriptlets.json" cargo test --manifest-path rust/adblock-jni/Cargo.toml --all-targets
+      - name: Apply unpaired public overlay
+        run: |
+          python3 android/apply_patch.py upstream --check
+          if [ ! -f "$ANDROID_HOME/platforms/android-37.2/android.jar" ]; then
+            sdkmanager --install "platforms;android-37.2"
+          fi
+          python3 android/apply_patch.py upstream
+          mkdir -p upstream/app/src/main/assets
+          cp "$RUNNER_TEMP/bridge_frame_scriptlets.js" upstream/app/src/main/assets/bridge_frame_scriptlets.js
+      - name: Build ARM64 native engine
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          TVBRIDGE_SCRIPTLET_BUNDLE="$RUNNER_TEMP/scriptlets.json" cargo build --manifest-path rust/adblock-jni/Cargo.toml --release --target aarch64-linux-android
+          mkdir -p upstream/app/src/main/jniLibs/arm64-v8a/
+          cp rust/adblock-jni/target/aarch64-linux-android/release/libtvbridge_adblock.so upstream/app/src/main/jniLibs/arm64-v8a/
+      - name: Build unsigned Android APK and run tests
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGenericGeckoIncludedDebugUnitTest :app:common:testDebugUnitTest :app:assembleGenericGeckoIncludedDebug -PenableAbiSplits
+      - name: Verify unsigned package and record reproducible provenance
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          mapfile -t apks < <(find upstream/app/build/outputs/apk -name '*arm64-v8a*.apk')
+          test "${#apks[@]}" = 1
+          cp "${apks[0]}" candidate/TV-Bridge-unsigned-arm64.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
+          test -x "$apksigner"
+          test -x "$aapt"
+          if "$apksigner" verify candidate/TV-Bridge-unsigned-arm64.apk >/dev/null 2>&1; then
+            echo "Refusing to publish a signed artifact"; exit 1
+          fi
+          "$aapt" dump badging candidate/TV-Bridge-unsigned-arm64.apk > candidate/APK_BADGING.txt
+          grep -F "package: name='org.tvbridge.browser.gecko.dev'" candidate/APK_BADGING.txt
+          python3 - <<'PY'
+          import pathlib, zipfile, xml.etree.ElementTree as ET
+          apk=pathlib.Path('candidate/TV-Bridge-unsigned-arm64.apk')
+          with zipfile.ZipFile(apk) as z:
+              assert z.testzip() is None
+              assert 'lib/arm64-v8a/libtvbridge_adblock.so' in z.namelist()
+              for f in ('assets/third-party/ChangeDetection-Apache-2.0.txt','assets/third-party/KMPwright-MIT.txt'):
+                  assert f in z.namelist(),f
+          roots=[pathlib.Path('upstream/app/build/test-results/testGenericGeckoIncludedDebugUnitTest'),
+                 pathlib.Path('upstream/app/common/build/test-results/testDebugUnitTest')]
+          assert all(list(r.glob('TEST-*.xml')) for r in roots)
+          passed=set()
+          for r in roots:
+              for xml in r.glob('TEST-*.xml'):
+                  suite=ET.parse(xml).getroot()
+                  assert int(suite.attrib['failures'])==0 and int(suite.attrib['errors'])==0
+                  for case in suite.iter('testcase'):
+                      if case.find('skipped') is None: passed.add(case.attrib['classname'])
+          for name in ('BridgeCustomFilterPolicyTest','BridgeNativeFilterCommandsTest','BridgeBackgroundThumbnailPolicyTest'):
+              assert any(c.endswith('.'+name) for c in passed),name
+          PY
+          git rev-parse HEAD > candidate/TV_BRIDGE_COMMIT.txt
+          git -C upstream rev-parse HEAD > candidate/UPSTREAM_COMMIT.txt
+          cp upstream/LICENSE.md candidate/UPSTREAM_LICENSE.md
+          (cd candidate && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TV-Bridge-unsigned-arm64
+          path: candidate/
+          retention-days: 1
+          if-no-files-found: error

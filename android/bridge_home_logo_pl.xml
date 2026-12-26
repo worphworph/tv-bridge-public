@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_home_logo">Logo strony startowej</string>
+    <string name="bridge_home_logo_custom">Własny PNG</string>
+    <string name="bridge_home_logo_default">Domyślne logo</string>
+    <string name="bridge_home_logo_choose">Wybierz PNG</string>
+    <string name="bridge_home_logo_reset">Przywróć domyślne</string>
+    <string name="bridge_home_logo_saved">Logo zapisane. Otwórz lub odśwież stronę startową.</string>
+    <string name="bridge_home_logo_failed">Nie można wczytać PNG. Użyj obrazu do 4096 × 4096 pikseli i 10 MB.</string>
+    <string name="bridge_home_logo_picker_missing">Brak systemowego wyboru plików.</string>
+</resources>

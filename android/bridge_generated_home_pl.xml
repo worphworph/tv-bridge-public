@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_preview_open_link">Otworzyć link w zwykłej karcie?</string>
+    <string name="bridge_preview_save_home">Ustaw jako stronę startową</string>
+    <string name="bridge_preview_save_home_confirm">Użyć tego odizolowanego podglądu jako strony startowej? Zakładki i dane przeglądania pozostaną bez zmian.</string>
+    <string name="bridge_preview_saved">Strona startowa zapisana</string>
+    <string name="bridge_preview_save_failed">Nie można zapisać tego podglądu</string>
+    <string name="bridge_preview_reset_home">Przywróć domyślną stronę startową</string>
+    <string name="bridge_preview_reset_confirm">Usunąć zapisaną własną stronę i wrócić do wbudowanej?</string>
+    <string name="bridge_preview_reset_summary">Oryginalna strona i zakładki pozostają zachowane.</string>
+    <string name="bridge_preview_starting_page">Strona startowa</string>
+</resources>

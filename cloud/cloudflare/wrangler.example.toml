@@ -1,0 +1,17 @@
+name = "tv-bridge-relay"
+main = "worker.mjs"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "BRIDGE_DB"
+database_name = "tv-bridge-state"
+database_id = "REPLACE_WITH_PRIVATE_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "BRIDGE_FILES"
+bucket_name = "tv-bridge-private-files"

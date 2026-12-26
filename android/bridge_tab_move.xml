@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_move_tab">Move tab</string>
+    <string name="bridge_move_tab_hint">← → Move tab · OK save · Back cancel</string>
+</resources>

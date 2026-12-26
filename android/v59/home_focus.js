@@ -1,0 +1,89 @@
+(function(action,chosen) {
+ try {
+  var vv=window.visualViewport;if(vv&&Math.abs(vv.scale-1)>0.02)return null;
+  var w=vv?vv.width:window.innerWidth,h=vv?vv.height:window.innerHeight,ox=vv?vv.offsetLeft:0,oy=vv?vv.offsetTop:0;
+  if(!(w>0&&h>0))return null;
+  var key=Symbol.for('tvbridge.local.home.geometry.v62');
+  var s=window[key]||(window[key]={ids:new WeakMap(),nodes:new Map(),next:1,selected:null,clicked:null,clickedPref:null});
+  function id(e){if(!e)return 0;var n=s.ids.get(e);if(!n){n=s.next++;if(n>1000000000)throw Error('id');s.ids.set(e,n);}return n;}
+  function marked(e){var c=e&&e.tagName==='LABEL'?e.control:e;return c&&c.tagName==='INPUT'&&
+   (c.type||'').toLowerCase()==='radio'&&!c.disabled&&c.getAttribute('data-tvbridge-pref')==='search-engine'?c:null;}
+  function token(c){return c&&/^[A-Za-z0-9_-]{1,32}$/.test(c.value||'')?c.value:null;}
+  function measure(e){
+   if(!e||!e.isConnected && e.isConnected!==undefined)return null;
+   var type=(e.type||'').toLowerCase(),c=e.tagName==='LABEL'?e.control:null;
+   var label=c&&!c.disabled&&/^(radio|checkbox)$/i.test(c.type||'')&&!!e.closest('details[open]');
+   if(e.disabled||e.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]')||
+    (e.tabIndex<0&&!label)||(e.tagName==='INPUT'&&type==='hidden')||(e.tagName==='LABEL'&&!label)||
+    (e.tagName==='INPUT'&&/^(radio|checkbox)$/.test(type)&&e.labels&&e.labels.length&&e.closest('details[open]')))return null;
+   var css=getComputedStyle(e);if(css.display==='none'||css.visibility!=='visible'||Number(css.opacity)<=0||css.pointerEvents==='none')return null;
+   var b=e.getBoundingClientRect(),l=Math.max(b.left,ox),t=Math.max(b.top,oy),r=Math.min(b.right,ox+w),d=Math.min(b.bottom,oy+h);
+   if(r-l<18||d-t<14)return null;
+   var hit=document.elementFromPoint((l+r)/2,(t+d)/2);if(!hit||!(hit===e||e.contains(hit)))return null;
+   var edit=e.tagName==='TEXTAREA'||(e.tagName==='INPUT'&&/^(text|search|email|url|tel|number|password)$/.test(type));
+   var search=edit&&(type==='search'||e.getAttribute('role')==='searchbox'||
+    (/^(q|query|search|search_query|searchquery)$/i.test(e.name||'')||/^(search|search[-_]?input|search[-_]?box|search[-_]?field|query)$/i.test(e.id||''))&&
+    (!!e.closest('form[role="search"],[role="search"]')||/search|szukaj|wyszukaj/i.test((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('placeholder')||''))));
+   var details=e.closest('details');
+   return {id:id(e),l:l-ox,t:t-oy,r:r-ox,b:d-oy,edit:edit,search:search,
+    link:(e.tagName==='A'&&e.hasAttribute('href'))||e.getAttribute('role')==='link',
+    details:id(details),detailsOpen:!!(details&&details.open),summary:e.tagName==='SUMMARY'};
+  }
+  var current=chosen>0?s.nodes.get(chosen):s.selected;
+  if(action===9){var prev=s.nodes.get(chosen),a=document.activeElement;if(prev&&a&&(a===prev||prev.contains(a))&&typeof a.blur==='function')a.blur();return null;}
+  if(action===10){var checked=marked(s.clickedPref);return {prefToken:checked&&checked.checked?token(checked):null};}
+  if(action===5){
+   // Revalidate the exact selected live node; never search for a substitute to click.
+   var target=s.nodes.get(chosen),live=measure(target);if(!live)return null;
+   s.selected=target;s.clicked=target;
+   var candidate=marked(target);
+   if(candidate)s.clickedPref=target;
+   return {w:w,h:h,target:live,prefMarked:!!candidate,prefToken:token(candidate)};
+  }
+  var preference=__HOME_PREF__,restoreFound=action===0&&typeof preference==='string'&&/^[A-Za-z0-9_-]{1,32}$/.test(preference);
+  if(restoreFound)window.dispatchEvent(new CustomEvent('tvbridge:home-search-preference',{detail:preference}));
+  var owner=current&&current.closest('details'), dismissed=false;
+  // On returning from native chrome the previous menu may still be open.
+  // Close only the exact previously owned details, not arbitrary page dialogs.
+  if(action===7||(action===0&&chosen>0&&owner&&owner.open)){
+   if(owner&&owner.open){owner.open=false;dismissed=true;}
+   else if(action===7){dismissed=true;} // close is idempotent if already closed
+  }
+  var list=document.querySelectorAll('input,button,a[href],select,textarea,summary,label,[role="button"],[role="link"],[tabindex]');
+  var hits=[],nodes=new Map(),selected=null,focused=0,ack=false;
+  for(var i=0;i<Math.min(list.length,128);i++){
+   var e=list[i];
+   // A persisted provider radio can be checked while its closed details hides it.
+   if(restoreFound){var restoreRadio=marked(e);if(restoreRadio&&restoreRadio.checked&&token(restoreRadio)===preference)ack=true;}
+   var m=measure(e);if(!m)continue;hits.push(m);nodes.set(m.id,e);
+   if(e===current)selected=m;
+   if(document.activeElement===e||e.contains(document.activeElement))focused=m.id;
+
+  }
+  // Opening a details menu selects the currently checked visible option, not
+  // its summary. No provider changes until the user explicitly presses OK.
+  if(action===6&&owner&&owner.open&&current&&current.tagName==='SUMMARY'){
+   var options=hits.filter(function(m){return m.details===id(owner)&&m.detailsOpen&&!m.summary;});
+   var checkedOption=options.find(function(m){
+    var e=nodes.get(m.id),c=e.tagName==='LABEL'?e.control:e;
+    return c&&c.tagName==='INPUT'&&/^(radio|checkbox)$/i.test(c.type||'')&&c.checked;
+   });
+   selected=checkedOption||options[0]||selected;
+  }
+  // A checked option may disappear with its closed details; its own summary is the fallback.
+  if(owner&&(dismissed||!selected))selected=hits.find(function(m){var e=nodes.get(m.id);return m.summary&&e.parentElement===owner;})||selected;
+  var searches=hits.filter(function(m){return m.search;});
+  if(dismissed&&searches.length===1)selected=searches[0];
+  // If a known open details was selected, never leave its group by geometry.
+  if(owner&&owner.open&&(!selected||!selected.detailsOpen)){
+   selected=hits.find(function(m){var e=nodes.get(m.id);return m.summary&&e.parentElement===owner;})||null;
+  }
+  if((action===0&&chosen===0)||!selected){
+   if(searches.length!==1)return null;selected=searches[0];
+  }
+  s.nodes=nodes;s.selected=nodes.get(selected.id);
+  var checked=action===6?marked(s.clicked):null;
+  return {w:w,h:h,target:selected,items:hits,focused:focused,prefMarked:false,
+   prefToken:checked&&checked.checked?token(checked):null,restoreFound:restoreFound,restoreAck:ack};
+ }catch(_){return null;}
+})(__ACTION__,__TARGET__)

@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const text=fs.readFileSync(new URL('./home_focus.js',import.meta.url),'utf8');
+let elements=[],scanCount=0,measureCount=0,restored=null;
+function el(tag,box,extra={}){
+ return Object.assign({tagName:tag,tabIndex:0,disabled:false,type:'',name:'',id:'',isConnected:true,
+  getAttribute(k){return this.attrs?.[k]??null;},hasAttribute(k){return k==='href'&&this.tagName==='A';},
+  closest(sel){return null;},getBoundingClientRect(){measureCount++;return this.box;},contains(other){return other===this;},
+  box:{left:box[0],top:box[1],right:box[2],bottom:box[3]}},extra);
+}
+const details={open:false};
+let blur=0;
+let search=el('INPUT',[120,40,500,100],{type:'search',blur(){blur++;document.activeElement=null;}});
+let summary=el('SUMMARY',[20,40,100,100],{parentElement:details,closest(sel){return sel==='details'?details:null;}});
+let left=el('A',[100,220,230,290]),right=el('A',[330,220,500,290]);
+function radio(value){return el('INPUT',[0,0,1,1],{type:'radio',value,checked:false,
+ getAttribute(k){return k==='data-tvbridge-pref'?'search-engine':null;}});}
+let r1=radio('engine_one'),r2=radio('engine-two');r1.labels=[];r2.labels=[];
+function label(box,control){let e=el('LABEL',box,{tabIndex:-1,control,
+ closest(sel){if(sel==='details')return details;if(sel==='details[open]')return details.open?details:null;return null;}});
+ control.labels.push(e);return e;}
+const option1=label([20,110,150,150],r1),option2=label([20,155,150,195],r2);
+elements=[summary,search,left,right,r1,r2,option1,option2];
+const visible=e=>e.isConnected&&!(e.tagName==='LABEL'&&!details.open);
+const document={activeElement:search,querySelectorAll(){scanCount++;return elements;},
+ elementFromPoint(x,y){return elements.find(e=>visible(e)&&x>=e.box.left&&x<=e.box.right&&y>=e.box.top&&y<=e.box.bottom)??null;}};
+const window={innerWidth:800,innerHeight:500,dispatchEvent(e){if(e.type==='tvbridge:home-search-preference'){
+ restored=e.detail;r1.checked=e.detail===r1.value;r2.checked=e.detail===r2.value;}}};
+class CustomEvent {constructor(type,o){this.type=type;this.detail=o.detail;}}
+const ctx=vm.createContext({window,document,Symbol,WeakMap,Map,CustomEvent,getComputedStyle(e){return {display:visible(e)?'block':'none',visibility:'visible',opacity:1,pointerEvents:'auto'};}});
+const run=(action,target=0,pref=null)=>vm.runInContext(text.replace('__ACTION__',String(action)).replace('__TARGET__',String(target)).replace('__HOME_PREF__',JSON.stringify(pref)),ctx);
+let snap=run(0,0,'engine-two');
+assert.equal(scanCount,1);assert.equal(snap.target.edit,true);assert.equal(snap.restoreAck,true);assert.equal(restored,'engine-two');
+const sid=snap.items.find(x=>x.summary).id, lid=snap.items.find(x=>x.link&&x.l===100).id;
+// Live explicit target uses one geometry and no full scan, even after CSS/layout movement.
+const before=measureCount;
+assert.equal(run(5,lid).target.id,lid);assert.equal(scanCount,1);assert.equal(measureCount,before+1);
+left.box={left:90,top:220,right:220,bottom:290};
+assert.equal(run(5,lid).target.l,90);
+left.isConnected=false;assert.equal(run(5,lid),null);assert.equal(scanCount,1);left.isConnected=true;
+assert.equal(run(5,sid).target.summary,true);details.open=true;
+snap=run(6,sid);assert.equal(snap.target.detailsOpen,true);assert.equal(snap.target.id,snap.items.find(x=>x.detailsOpen&&!x.summary&&x.t===155).id);assert.equal(scanCount,2);
+const opt=snap.items.find(x=>x.detailsOpen&&!x.summary&&x.t===110).id;
+assert.equal(run(5,opt).prefToken,'engine_one');
+// Chromium click handler may run after immediate snapshot: not confirmed until checked.
+assert.equal(run(10).prefToken,null);
+// Handler prevents default, checks chosen radio, closes details and focuses summary.
+r1.checked=true;r2.checked=false;details.open=false;document.activeElement=summary;
+snap=run(6,opt);assert.equal(snap.target.id,sid);assert.equal(snap.prefToken,'engine_one');assert.equal(run(10).prefToken,'engine_one');
+assert.equal(scanCount,3);
+assert.equal(run(5,sid).target.summary,true);details.open=true;snap=run(6,sid);assert.equal(snap.target.id,snap.items.find(x=>x.detailsOpen&&!x.summary&&x.t===110).id);
+const opt2=snap.items.find(x=>x.detailsOpen&&!x.summary&&x.t===155).id;
+const closed=run(7,opt2);assert.equal(details.open,false);assert.equal(closed.target.id,snap.items.find(x=>x.search).id);assert.equal(r1.checked,true);assert.equal(r2.checked,false);
+// Chrome return: same selected tile survives; an owned open details instead closes to search.
+snap=run(0,lid);assert.equal(snap.target.id,lid);
+details.open=true;snap=run(8,sid);
+const menuItem=snap.items.find(x=>x.detailsOpen&&!x.summary&&x.t===110).id;
+snap=run(0,menuItem);
+assert.equal(details.open,false);assert.equal(snap.target.search,true);
+assert.equal(r1.checked,true);assert.equal(r2.checked,false);
+// Resize/refresh once, new selected IDs preserve live identity, no click replay.
+window.innerWidth=900;snap=run(8,sid);assert.equal(snap.target.id,sid);
+// Explicit leaving actual native focus is a narrow blur, no DOM scan.
+document.activeElement=search;const searchId=snap.items.find(x=>x.search).id;const scans=scanCount;
+run(9,searchId);assert.equal(blur,1);assert.equal(scanCount,scans);
+console.log('snapshot and live target, no full OK scan, checked preference delayed, restore ack, details Back, resize and blur passed');

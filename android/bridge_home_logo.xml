@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_home_logo">Home logo</string>
+    <string name="bridge_home_logo_custom">Custom PNG</string>
+    <string name="bridge_home_logo_default">Default logo</string>
+    <string name="bridge_home_logo_choose">Choose PNG</string>
+    <string name="bridge_home_logo_reset">Restore default</string>
+    <string name="bridge_home_logo_saved">Logo saved. Open or refresh the built-in home page to see it.</string>
+    <string name="bridge_home_logo_failed">Could not import PNG. Use an image up to 4096 × 4096 pixels and 10 MB.</string>
+    <string name="bridge_home_logo_picker_missing">No document picker is available.</string>
+</resources>

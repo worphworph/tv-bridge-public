@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_move_tab">Przenieś kartę</string>
+    <string name="bridge_move_tab_hint">← → Przenieś · OK zapisz · Wstecz anuluj</string>
+</resources>

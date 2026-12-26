@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_tab_status_live">Aktywna strona</string>
+    <string name="bridge_tab_status_loading">Wczytywanie…</string>
+    <string name="bridge_tab_status_preview">Podgląd</string>
+    <string name="bridge_tab_status_not_loaded">Niewczytana</string>
+    <string name="bridge_tab_status_unavailable">Brak podglądu</string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_preview_open_link">Open link in a normal tab?</string>
+    <string name="bridge_preview_save_home">Set as home page</string>
+    <string name="bridge_preview_save_home_confirm">Use this isolated preview as your home page? Your bookmarks and saved browsing data will stay unchanged.</string>
+    <string name="bridge_preview_saved">Home page saved</string>
+    <string name="bridge_preview_save_failed">Could not save this preview</string>
+    <string name="bridge_preview_reset_home">Restore default home page</string>
+    <string name="bridge_preview_reset_confirm">Remove the saved custom home page and return to the built-in page?</string>
+    <string name="bridge_preview_reset_summary">The original home page and bookmarks are preserved.</string>
+    <string name="bridge_preview_starting_page">Home page</string>
+</resources>

@@ -285,8 +285,8 @@ s = replace(s, '    private fun advancedSections(): List<Section> {\n        val
 ''')
 g = replace(g, '    signingConfigs {', '    packaging { jniLibs { useLegacyPackaging = true } }\n\n    signingConfigs {')
 g = replace(g, 'getByName("debug") {', 'getByName("debug") {\n            signingConfig = null // Public CI builds unsigned; sign separately in a private environment.')
-g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.52"')
-g = replace(g, 'versionCode = 88', 'versionCode = 139')
+g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.53"')
+g = replace(g, 'versionCode = 88', 'versionCode = 140')
 # Use the trusted existing Gecko content-script port, not arbitrary page JS.
 common = root/'app/common/src/main/java/com/phlox/tvwebbrowser/webengine/WebEngine.kt'
 gecko = root/'app/gecko/src/main/java/com/phlox/tvwebbrowser/webengine/gecko/GeckoWebEngine.kt'

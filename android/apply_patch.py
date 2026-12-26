@@ -239,6 +239,10 @@ app = replace(app, '    override fun onActivityResumed(activity: Activity) {}', 
         if (activity is MainActivity) com.phlox.tvwebbrowser.activity.main.BridgeEngineSelection.showNotice(activity)
     }''')
 s = settings.read_text()
+# Keep the release number visible at the top of About. V65 = Android versionCode 140.
+# The offset preserves the existing sequential TV Bridge release numbering.
+s = replace(s, 'Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),',
+    'Row.Info(Key.INFO, "TV Bridge V${com.phlox.tvwebbrowser.BuildConfig.VERSION_CODE - 75}",')
 # Retain TV Bro's required visible attribution in About.
 s = replace(s, 'Row.Link(Key.LINK_SOURCE, string(R.string.settings_source_code), URL_SOURCE)',
     'Row.Link(Key.LINK_SOURCE, "TV Bridge uses TV Bro source code", URL_SOURCE)')

@@ -122,7 +122,7 @@ class OverlayTests(unittest.TestCase):
         app:layout_constraintStart_toStartOf="parent" />''')
         (a.parent/'BrowserShell.kt').write_text('    interface Host {\n    fun showPage()')
         settings=a.parent/'SettingsNavigator.kt'
-        settings.write_text('Row.Link(Key.LINK_SOURCE, string(R.string.settings_source_code), URL_SOURCE)\n    enum class Key {\n            else -> when (row.key) {\n    private fun advancedSections(): List<Section> {\n        val sections = arrayListOf(Section(null, listOf(\n')
+        settings.write_text('Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),\nRow.Link(Key.LINK_SOURCE, string(R.string.settings_source_code), URL_SOURCE)\n    enum class Key {\n            else -> when (row.key) {\n    private fun advancedSections(): List<Section> {\n        val sections = arrayListOf(Section(null, listOf(\n')
         engine=root/'app/common/src/main/java/com/phlox/tvwebbrowser/webengine/WebEngine.kt'
         engine.parent.mkdir(parents=True,exist_ok=True)
         engine.write_text('    fun evaluateJavascript(script: String)\n    fun restoreState(savedInstanceState: Any)')
@@ -569,6 +569,9 @@ observer.observe(doc, { childList: true, subtree: true, attributes: true, attrib
             self.assertIn('const val VERSION = 9',(root/'adblock/src/main/java/com/phlox/tvwebbrowser/adblock/FilterCompiler.kt').read_text())
             self.assertIn('nativeHasRulesAreIsolatedAndRespectExceptions',(root/'adblock/src/test/java/com/phlox/tvwebbrowser/adblock/HidingTest.kt').read_text())
             self.assertIn('versionCode = 140',g.read_text())
+            about = (a.parent/'SettingsNavigator.kt').read_text()
+            self.assertIn('Row.Info(Key.INFO, "TV Bridge V${com.phlox.tvwebbrowser.BuildConfig.VERSION_CODE - 75}",', about)
+            self.assertNotIn('Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),', about)
             self.assertIn('versionName = "3.2.0-tvbridge.53"',g.read_text())
             self.assertIn('geckoview = "162.0.20261204170453"',(root/'gradle/libs.versions.toml').read_text())
             self.assertIn('android-compileSdkMinor = "2"',(root/'gradle/libs.versions.toml').read_text())

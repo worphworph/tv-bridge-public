@@ -273,6 +273,19 @@
                     if (isDirty()) "Niezapisane zmiany" else "Zapisany wybór"
             }
             layout.addView(summary)
+            fun addSpacedRow(view: android.view.View, height: Int = 48) {
+                layout.addView(view, android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(height)
+                ).apply { bottomMargin = dp(6) })
+            }
+            fun sectionTitle(value: String) {
+                layout.addView(label(value).apply {
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding(dp(8),dp(12),dp(8),dp(6))
+                    isFocusable = false
+                })
+            }
+            sectionTitle("Własne listy")
             val focusRows = mutableListOf<android.widget.TextView>()
             val editControls = mutableListOf<Pair<android.widget.TextView,android.widget.Button>>()
             var next: (() -> Unit)? = null
@@ -280,25 +293,35 @@
             var save = false
             var refreshLists = false
             val add = button("Dodaj własną listę")
-            layout.addView(add)
+            addSpacedRow(add)
             focusRows += add
             val remembered = mutableMapOf<String,android.widget.TextView>()
             for(entry in custom) {
-                val row = android.widget.LinearLayout(activity).apply { orientation = android.widget.LinearLayout.HORIZONTAL; isFocusable = false }
+                val row = android.widget.LinearLayout(activity).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    isFocusable = false
+                }
                 val accepted = state.customSources.firstOrNull { it.id == entry.id }
                 val currentDetail = if (accepted == entry) state.customListDisplay(entry.id)?.second.orEmpty()
                     else if(entry.enabled) "Włączona po zapisie" else "Wyłączona po zapisie"
                 val address = runCatching { java.net.URI(entry.url) }.getOrNull()
-                val title = address?.host.orEmpty() + (address?.path?.take(70) ?: "")
+                val fileName = address?.path?.trimEnd('/')?.substringAfterLast('/').orEmpty()
+                val title = fileName.ifBlank { address?.host.orEmpty().ifBlank { "Własna lista" } }.take(42)
                 val check = android.widget.CheckBox(activity).apply {
                     text = "$title\n$currentDetail"
                     textSize = 15f
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = android.view.Gravity.CENTER_VERTICAL
                     isChecked = entry.enabled
                 }
                 val edit = button("Edytuj")
-                row.addView(check,android.widget.LinearLayout.LayoutParams(0,android.view.ViewGroup.LayoutParams.WRAP_CONTENT,1f))
-                row.addView(edit,android.widget.LinearLayout.LayoutParams(dp(104),android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
-                layout.addView(row)
+                row.addView(check,android.widget.LinearLayout.LayoutParams(0,android.view.ViewGroup.LayoutParams.MATCH_PARENT,1f))
+                row.addView(edit,android.widget.LinearLayout.LayoutParams(dp(104),android.view.ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                    marginStart = dp(8)
+                })
+                addSpacedRow(row,64)
                 focusRows += check
                 editControls += check to edit
                 remembered[entry.id] = check
@@ -316,17 +339,21 @@
                     dismissMain()
                 }
             }
+            sectionTitle("Listy domyślne")
             val defaults = button("Domyślne (PL + EN)")
-            layout.addView(defaults)
+            addSpacedRow(defaults)
             focusRows += defaults
             val checks = catalog.lists.associate { item ->
                 item.id to android.widget.CheckBox(activity).apply {
                     val info = state.lists.firstOrNull { it.id == item.id }
                     text = item.title + if (info?.failed == true) " — błąd aktualizacji" else ""
                     textSize = 15f
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = android.view.Gravity.CENTER_VERTICAL
                     isChecked = item.id in selected
                     setOnClickListener { if (isChecked) selected.add(item.id) else selected.remove(item.id); count() }
-                    layout.addView(this)
+                    addSpacedRow(this,56)
                     focusRows += this
                 }
             }

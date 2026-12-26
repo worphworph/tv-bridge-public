@@ -1,0 +1,73 @@
+name: Recover retained TV Bridge unsigned APK
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Source build run ID
+        required: true
+        type: string
+      artifact_id:
+        description: Exact unsigned or diagnostic artifact ID
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Verify source run, exact artifact and archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ && "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/actions/runs/$SOURCE_RUN" > "$RUNNER_TEMP/source-run.json"
+          sha=$(jq -er --arg repo "$repo" 'select(.head_repository.full_name==$repo and .head_branch=="main" and (.event=="push" or .event=="workflow_dispatch") and .status=="completed" and (.path==".github/workflows/build-unsigned.yml" or .path==".github/workflows/build-unsigned.yml@refs/heads/main")) | .head_sha' "$RUNNER_TEMP/source-run.json")
+          gh api "repos/$repo/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/artifact.json"
+          jq -e --arg run "$SOURCE_RUN" --arg sha "$sha" 'select((.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$sha and .expired==false and (.name=="TV-Bridge-unsigned-arm64" or .name=="UNVERIFIED-TV-Bridge-unsigned-arm64") and .size_in_bytes>0 and .size_in_bytes<=268435456 and (.digest|test("^sha256:[a-f0-9]{64}$")))' "$RUNNER_TEMP/artifact.json" >/dev/null
+          gh api "repos/$repo/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/apk.zip"
+          test "$(sha256sum "$RUNNER_TEMP/apk.zip" | cut -d ' ' -f1)" = "$(jq -r .digest "$RUNNER_TEMP/artifact.json" | cut -d : -f2)"
+          export EXPECTED_SHA="$sha"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, zipfile
+          tmp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          a=json.loads((tmp/'artifact.json').read_text())
+          run=json.loads((tmp/'source-run.json').read_text())
+          name='TV-Bridge-unsigned-arm64.apk'
+          with zipfile.ZipFile(tmp/'apk.zip') as z:
+              assert z.namelist().count(name)==1
+              assert z.getinfo(name).file_size <= 256*1024*1024
+              assert z.read('TV_BRIDGE_COMMIT.txt').decode().strip()==os.environ['EXPECTED_SHA']
+              apk=z.read(name)
+              digest=hashlib.sha256(apk).hexdigest()
+              assert z.read('SHA256SUMS').decode().strip()==digest+'  '+name
+              out=pathlib.Path('recovered')
+              out.mkdir()
+              (out/name).write_bytes(apk)
+              (out/'SHA256SUMS').write_text(digest+'  '+name+'\n')
+              (out/'TV_BRIDGE_COMMIT.txt').write_text(os.environ['EXPECTED_SHA']+'\n')
+              verified=a['name']=='TV-Bridge-unsigned-arm64' and run['conclusion']=='success'
+              (out/'RECOVERY_STATUS.txt').write_text(('Originally verified unsigned artifact.' if verified else 'UNVERIFIED diagnostic artifact. Do not install or automatically sign.')+'\nOriginal run: '+os.environ['SOURCE_RUN']+'\nOriginal artifact: '+os.environ['ARTIFACT_ID']+'\n')
+          PY
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
+          test -x "$apksigner"
+          test -x "$aapt"
+          if "$apksigner" verify recovered/TV-Bridge-unsigned-arm64.apk >/dev/null 2>&1; then
+            echo "Refusing signed artifact"; exit 1
+          fi
+          "$aapt" dump badging recovered/TV-Bridge-unsigned-arm64.apk > recovered/APK_BADGING.txt
+          grep -F "package: name='org.tvbridge.browser.gecko.dev'" recovered/APK_BADGING.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RECOVERED-TV-Bridge-unsigned-NOT-FOR-AUTOMATIC-SIGNING
+          path: recovered/
+          retention-days: 1
+          if-no-files-found: error

@@ -66,11 +66,36 @@ jobs:
           TVBRIDGE_SCRIPTLET_BUNDLE="$RUNNER_TEMP/scriptlets.json" cargo build --manifest-path rust/adblock-jni/Cargo.toml --release --target aarch64-linux-android
           mkdir -p upstream/app/src/main/jniLibs/arm64-v8a/
           cp rust/adblock-jni/target/aarch64-linux-android/release/libtvbridge_adblock.so upstream/app/src/main/jniLibs/arm64-v8a/
-      - name: Build unsigned Android APK and run tests
+      - name: Build unsigned Android APK
         working-directory: upstream
         run: |
           chmod +x gradlew
-          ./gradlew :app:testGenericGeckoIncludedDebugUnitTest :app:common:testDebugUnitTest :app:assembleGenericGeckoIncludedDebug -PenableAbiSplits
+          ./gradlew :app:assembleGenericGeckoIncludedDebug -PenableAbiSplits
+      - name: Preserve unsigned candidate before Android tests
+        id: preserve
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostic
+          mapfile -t apks < <(find upstream/app/build/outputs/apk -name '*arm64-v8a*.apk')
+          test "${#apks[@]}" = 1
+          cp "${apks[0]}" diagnostic/TV-Bridge-unsigned-arm64.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
+          test -x "$apksigner"
+          test -x "$aapt"
+          if "$apksigner" verify diagnostic/TV-Bridge-unsigned-arm64.apk >/dev/null 2>&1; then
+            echo "Refusing to preserve signed APK in the public repository"; exit 1
+          fi
+          "$aapt" dump badging diagnostic/TV-Bridge-unsigned-arm64.apk > diagnostic/APK_BADGING.txt
+          grep -F "package: name='org.tvbridge.browser.gecko.dev'" diagnostic/APK_BADGING.txt
+          git rev-parse HEAD > diagnostic/TV_BRIDGE_COMMIT.txt
+          git -C upstream rev-parse HEAD > diagnostic/UPSTREAM_COMMIT.txt
+          cp upstream/LICENSE.md diagnostic/UPSTREAM_LICENSE.md
+          printf 'UNVERIFIED: do not install or automatically sign. Later tests or verification did not pass.\n' > diagnostic/RECOVERY_STATUS.txt
+          (cd diagnostic && sha256sum *.apk > SHA256SUMS)
+      - name: Run Android tests
+        working-directory: upstream
+        run: ./gradlew :app:testGenericGeckoIncludedDebugUnitTest :app:common:testDebugUnitTest -PenableAbiSplits
       - name: Verify unsigned package and record reproducible provenance
         run: |
           set -euo pipefail
@@ -119,5 +144,13 @@ jobs:
         with:
           name: TV-Bridge-unsigned-arm64
           path: candidate/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Preserve diagnostic candidate after failed tests or verification
+        if: failure() && steps.preserve.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: UNVERIFIED-TV-Bridge-unsigned-arm64
+          path: diagnostic/
           retention-days: 1
           if-no-files-found: error

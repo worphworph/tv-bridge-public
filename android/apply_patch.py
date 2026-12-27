@@ -2201,4 +2201,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     browser_ai_control_overlay.apply(root, here)
     import browser_ai_media_overlay
     browser_ai_media_overlay.apply(root, here)
+    import browser_ai_site_overlay
+    browser_ai_site_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

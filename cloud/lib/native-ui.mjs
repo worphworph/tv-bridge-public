@@ -6,7 +6,7 @@ const choice=(...values)=>({type:'string',enum:values});
 const key={type:'string',pattern:'^[A-Z][A-Z0-9_]{0,79}$'};
 const value={type:'string',pattern:'^(true|false|[0-9]{1,5})$'};
 const change={type:'object',properties:{group:choice(...groups),key,expected:value,value},required:['group','key','expected','value'],additionalProperties:false};
-export const nativeUiSpec={mode:choice('read','apply','open'),group:choice('ALL',...groups),target:choice(...menus),expected_url:{type:'string',minLength:1,maxLength:2048},changes:{type:'array',minItems:1,maxItems:8,items:change}};
+export const nativeUiSpec={mode:choice('read','apply','open','site_apply'),group:choice('ALL',...groups),target:choice(...menus),expected_url:{type:'string',minLength:1,maxLength:2048},changes:{type:'array',minItems:1,maxItems:8,items:change},expected_revision:{type:'string',pattern:'^[a-f0-9]{64}$'},adblock_enabled:{type:'boolean'},popup_level:{type:'integer',minimum:0,maximum:3},site_view:choice('DESKTOP','MOBILE','TABLET'),player:choice('BUILT_IN','SITE','SITE_PLAIN'),clear_cookies:{type:'boolean'},clear_storage:{type:'boolean'},clear_cache:{type:'boolean'}};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v,keys)=>record(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const validKey=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,79}$/.test(v);
@@ -16,6 +16,14 @@ export function validateNativeUiArgs(a){
  if(a.mode==='apply')return exact(a,['mode','changes'])&&Array.isArray(a.changes)&&a.changes.length>=1&&a.changes.length<=8&&
   a.changes.every(c=>exact(c,['group','key','expected','value'])&&groups.includes(c.group)&&validKey(c.key)&&validValue(c.expected)&&validValue(c.value))&&
   new Set(a.changes.map(c=>c.group+':'+c.key)).size===a.changes.length;
+ if(a.mode==='site_apply'){
+  const keys=['adblock_enabled','popup_level','site_view','player','clear_cookies','clear_storage','clear_cache'];
+  const requested=keys.filter(k=>Object.hasOwn(a,k));
+  if(!requested.length||!exact(a,['mode','expected_url','expected_revision',...requested])||
+   typeof a.expected_revision!=='string'||!/^[a-f0-9]{64}$/.test(a.expected_revision))return false;
+  try{const u=new URL(a.expected_url);if(!['http:','https:'].includes(u.protocol)||!u.hostname||u.username||u.password)return false;}catch{return false;}
+  return requested.some(k=>!k.startsWith('clear_')||a[k]===true);
+ }
  if(a.mode!=='open'||!menus.includes(a.target))return false;
  if(a.target==='settings')return exact(a,['mode','target','group'])&&groups.includes(a.group);
  if(['site','site_data'].includes(a.target)){
@@ -48,6 +56,7 @@ export function validNativeUiReceipt(step,result){
   return exact(r,['action','state','error'])||a.mode==='apply'&&exact(r,['action','state','error','applied'])&&validApplied(r.applied,a.changes,false);
  }
  if(result.stop_reason!=='finished')return false;
+ if(a.mode==='site_apply')return exact(r,['action','state','confirmation_required'])&&r.state==='site_update_requested'&&typeof r.confirmation_required==='boolean';
  if(a.mode==='open')return exact(r,['action','state','target'])&&r.state==='menu_requested'&&r.target===a.target;
  if(a.mode==='apply')return exact(r,['action','state','applied'])&&r.state==='completed'&&validApplied(r.applied,a.changes,true);
  if(a.mode==='read')return exact(r,['action','state','groups'])&&r.state==='completed'&&Array.isArray(r.groups)&&r.groups.length<=7&&new Set(r.groups.map(g=>g.group)).size===r.groups.length&&r.groups.every(g=>exact(g,['group','rows'])&&groups.includes(g.group)&&(a.group==='ALL'||a.group===g.group)&&Array.isArray(g.rows)&&g.rows.length<=100&&g.rows.every(validRow));

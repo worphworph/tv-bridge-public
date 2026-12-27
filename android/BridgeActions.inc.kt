@@ -244,7 +244,7 @@
         return executeBridgeLegacy(command)
     }
 
-    private fun executeBrowserAiControl(step: org.json.JSONObject, standalone: Boolean,
+    private suspend fun executeBrowserAiControl(step: org.json.JSONObject, standalone: Boolean,
                                         deadline: Long): org.json.JSONObject {
         bridgeAfterAck = null
         fun receipt(row: org.json.JSONObject): org.json.JSONObject =
@@ -255,6 +255,7 @@
         if (BridgeConfig.read(this@MainActivity)?.browserAiControl != true) return reject("browser_ai_control_disabled")
         bridgeProtocol15ReaderDenial(controller.currentTab.value)?.let { return reject(it) }
         val args=step.optJSONObject("args") ?: return reject("invalid_args")
+        if(args.optString("mode")=="site_apply") return receipt(executeBrowserAiSiteGroup(args))
         if (args.optString("target") in setOf("site","site_data")) {
             val tab=controller.currentTab.value ?: return reject("no_active_tab")
             if (!tvBridge.validPage(tab.url) || args.optString("expected_url") != tab.url || tab.loading)
@@ -262,6 +263,88 @@
         }
         return try { receipt(shell.bridgeAiControl(args)) }
         catch (_: Exception) { reject("interface_operation_unconfirmed") }
+    }
+
+    private fun bridgeAiSiteRevision(tab: com.phlox.tvwebbrowser.model.BrowserTab): String {
+        val state=controller.currentTabState.value
+        val stored=controller.findHostConfig(tab)
+        val values=listOf(tab.url, state.adBlockEnabled.toString(), stored?.adblock.toString(),
+            state.popupBlockLevel.toString(), stored?.popupBlockLevel.toString(), state.siteView.name,state.player.name,
+            state.siteDataClearable.toString(),config.adBlockEnabled.toString(),
+            BridgeSiteLeases.remaining(tab,"adblock").let { it>0 }.toString(),
+            BridgeSiteLeases.remaining(tab,"popups").let { it>0 }.toString())
+        return java.security.MessageDigest.getInstance("SHA-256").digest(values.joinToString("\n").toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    /** A whole site task, preserving one local confirmation for permission reductions or data clearing. */
+    private suspend fun executeBrowserAiSiteGroup(args: org.json.JSONObject): org.json.JSONObject {
+        fun reject(code:String)=BrowserAiControl.rejection(code)
+        val allowed=setOf("mode","expected_url","expected_revision","adblock_enabled","popup_level","site_view","player",
+            "clear_cookies","clear_storage","clear_cache")
+        if(args.keys().asSequence().any { it !in allowed })return reject("invalid_args")
+        val tab=controller.currentTab.value ?: return reject("no_active_tab")
+        val url=tab.url
+        if(!tvBridge.validPage(url)||url!=args.optString("expected_url")||tab.loading)return reject("site_changed")
+        val host=android.net.Uri.parse(url).host ?: return reject("site_unavailable")
+        val state=controller.currentTabState.value
+        if(state.host!=host)return reject("site_changed")
+        controller.loadHostConfig(tab)
+        val revision=bridgeAiSiteRevision(tab)
+        if(revision!=args.optString("expected_revision"))return reject("site_changed")
+        val boolKeys=listOf("adblock_enabled","clear_cookies","clear_storage","clear_cache")
+        if(boolKeys.any { args.has(it)&&args.opt(it) !is Boolean })return reject("invalid_args")
+        val ads=args.opt("adblock_enabled") as? Boolean
+        val popup=if(args.has("popup_level")) (args.opt("popup_level") as? Number)?.toInt()
+            ?.takeIf { it in 0..3 && args.opt("popup_level").toString()==it.toString() } ?: return reject("invalid_args") else null
+        val view=if(args.has("site_view")) SiteView.entries.firstOrNull { it.name==args.optString("site_view") }
+            ?.takeIf { state.siteViewAvailable } ?: return reject("invalid_args") else null
+        val player=if(args.has("player")) com.phlox.tvwebbrowser.model.FullscreenPlayer.entries
+            .firstOrNull { it.name==args.optString("player") } ?: return reject("invalid_args") else null
+        val clear=buildSet {
+            if(args.optBoolean("clear_cookies"))add(com.phlox.tvwebbrowser.webengine.SiteDataKind.COOKIES)
+            if(args.optBoolean("clear_storage"))add(com.phlox.tvwebbrowser.webengine.SiteDataKind.STORAGE)
+            if(args.optBoolean("clear_cache"))add(com.phlox.tvwebbrowser.webengine.SiteDataKind.CACHE)
+        }
+        if(clear.isNotEmpty()&&!state.siteDataClearable)return reject("site_unavailable")
+        if(ads==null&&popup==null&&view==null&&player==null&&clear.isEmpty())return reject("invalid_args")
+        fun sameSite()=controller.currentTab.value===tab&&tab.url==url&&!tab.incognito&&
+            space==BrowserSpace.MAIN&&!isFinishing&&!switchingSpace&&!isFullscreen&&!com.phlox.tvwebbrowser.AppContext.kidsProfile&&
+            BridgeRuntime.browserAiControlEnabled()
+        if(!sameSite()||!hasWindowFocus())return reject("site_changed")
+        val confirm=(ads==false&&state.adBlockEnabled)||(popup!=null&&popup<state.popupBlockLevel)||clear.isNotEmpty()
+        val out=org.json.JSONObject().put("state","site_update_requested").put("confirmation_required",confirm)
+        if(confirm) {
+            val deadline=android.os.SystemClock.elapsedRealtime()+30000L
+            bridgeAfterAck={
+                if(sameSite()&&hasWindowFocus()&&bridgeAiSiteRevision(tab)==revision&&android.os.SystemClock.elapsedRealtime()<deadline) {
+                    val description=buildList {
+                        ads?.let { add("AdBlock: "+(if(it)"włączony" else "wyłączony")) }
+                        popup?.let { add("Wyskakujące okna, poziom: "+it) }
+                        view?.let { add("Widok: "+it.name) }
+                        player?.let { add("Odtwarzacz: "+it.name) }
+                        if(clear.isNotEmpty())add("Wyczyść: "+clear.joinToString { it.name })
+                    }
+                    val dialog=android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Ustawienia witryny: "+host).setMessage(description.joinToString("\n"))
+                        .setNegativeButton("Anuluj",null)
+                        .setPositiveButton("Potwierdź") { _,_ ->
+                            if(sameSite()&&bridgeAiSiteRevision(tab)==revision&&android.os.SystemClock.elapsedRealtime()<deadline)
+                                lifecycleScope.launch {
+                                    try { controller.bridgeAiApplySite(tab,ads,popup,view,player,clear,::sameSite) }
+                                    catch(e:kotlinx.coroutines.CancellationException){throw e}
+                                    catch(_:Exception){android.widget.Toast.makeText(this@MainActivity,"Nie potwierdzono wszystkich zmian witryny",android.widget.Toast.LENGTH_LONG).show()}
+                                }
+                        }.create()
+                    BridgeRuntime.showProtected(this@MainActivity,dialog)
+                }
+            }
+        } else {
+            try { controller.bridgeAiApplySite(tab,ads,popup,view,player,clear,::sameSite) }
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){return reject("site_write_unconfirmed")}
+        }
+        return out
     }
 
     /** First experimental native action. It intentionally does not open or traverse dialogs. */
@@ -657,6 +740,7 @@
                             .put("popup_block_level", saved?.popupBlockLevel ?: com.phlox.tvwebbrowser.model.HostConfig.DEFAULT_BLOCK_POPUPS_VALUE)
                             .put("effective_popup_block_level", if (BridgeSiteLeases.remaining(tab,"popups") > 0) com.phlox.tvwebbrowser.model.HostConfig.POPUP_BLOCK_NONE else saved?.popupBlockLevel ?: com.phlox.tvwebbrowser.model.HostConfig.DEFAULT_BLOCK_POPUPS_VALUE)
                             .put("blocked_ads", tab.blockedAds).put("blocked_popups", tab.blockedPopups)
+                            .put("site_revision", bridgeAiSiteRevision(tab))
                             .put("site_view", state.siteView.name).put("site_view_available", state.siteViewAvailable)
                             .put("site_view_is_default", state.siteViewIsDefault).put("player", state.player.name)
                             .put("player_is_default", state.playerIsDefault).put("site_data_clearable", state.siteDataClearable)

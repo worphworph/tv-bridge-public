@@ -54,3 +54,12 @@ test('optional media and text actions keep backward compatibility',()=>{
  const c={action:'page.copy',args:{expected_url:'https://example.com',text:'Example',select:true}};
  assert.deepEqual(validateSteps([c]),[c]);assert.equal(supportedStep(c,17),false);
 });
+test('site panel groups exact settings and specific data types under one revision',()=>{
+ const s=step({mode:'site_apply',expected_url:'https://example.com/',expected_revision:'a'.repeat(64),site_view:'TABLET',player:'BUILT_IN',clear_cache:true});
+ assert.deepEqual(validateSteps([s]),[s]);
+ assert.throws(()=>validateSteps([step({...s.args,expected_url:'file:///a'})]));
+ assert.throws(()=>validateSteps([step({...s.args,popup_level:4})]));
+ assert.throws(()=>validateSteps([step({mode:'site_apply',expected_url:'https://example.com/',expected_revision:'a'.repeat(64),clear_cache:false})]));
+ const receipt={results:[{action:'native.ui',state:'site_update_requested',confirmation_required:true}],remaining_steps:0,stop_reason:'finished'};
+ assert.equal(validProtocol15Receipt(s,receipt),true);
+});

@@ -477,9 +477,17 @@
                     require(ready) { "browser_overlay_blocks_input" }
                 }
                 if (BridgeGeneratedPage.isPage(controller.currentTab.value?.url)) {
+                    val localDocument = com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(controller.currentTab.value?.url) &&
+                        BridgeConfig.read(this@MainActivity)?.browserAiControl == true
+                    val documentAction = action in setOf("page.state","page.inspect","page.controls","page.read",
+                        "page.locate","page.click","page.fill","page.select","page.check","page.form")
+                    val snippetForm = action == "page.form" && a.optJSONArray("items")?.let { items ->
+                        (0 until items.length()).any { items.optJSONObject(it)?.optString("action") == "fill_snippet" }
+                    } == true
                     require(action in setOf("page.current","tabs.list","tabs.select","tabs.close","page.open_html",
                         "page.open","tabs.open","tabs.open_state","page.back","page.home","page.reload","page.stop","page.scroll","page.zoom","page.click_cursor",
-                        "generated.info","generated.read","generated.replace","appearance.read","appearance.patch")) { "generated_page_isolated" }
+                        "generated.info","generated.read","generated.replace","appearance.read","appearance.patch") ||
+                        (localDocument && documentAction && !snippetForm)) { "generated_page_isolated" }
                 }
                 if (a.has("document_handle")) {
                     require(action in setOf("page.locate","page.click","page.controls","page.inspect","page.form","page.fill","page.fill_snippet","page.select","page.check") && !a.has("expected_url"))

@@ -679,7 +679,7 @@ observer.observe(doc, { childList: true, subtree: true, attributes: true, attrib
             self.assertIn('if (isolatedGenerated || com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(tab.url)) null',preview_engine)
             self.assertIn('if (isSupported) generatedProfile else null',profiles)
             self.assertIn('name.startsWith(GENERATED_PREFIX) && name != generatedProfile',profiles)
-            self.assertIn('!isolatedGenerated && !tab.incognito',preview_engine)
+            self.assertIn('!isolatedGenerated || com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(activityContext)?.browserAiControl == true',preview_engine)
             adaptive=(a.parent/'BridgeAdaptiveChrome.kt').read_text()
             self.assertIn('prefs.getBoolean(PREF_KEY, false)',adaptive)
             self.assertIn('bridgeDocument(JSONObject().put("action", "theme_color")',adaptive)

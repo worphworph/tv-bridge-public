@@ -323,6 +323,29 @@ wv = replace(wv, '    private var bridgeContextEpoch = 0L', '''    private var b
     override suspend fun bridgeDocument(request: org.json.JSONObject): org.json.JSONObject {
         if (tab.incognito || tab.loading || !tab.selected || com.phlox.tvwebbrowser.AppContext.kidsProfile)
             return org.json.JSONObject().put("error", "document_unavailable")
+        val view = webView ?: return org.json.JSONObject().put("error", "document_unavailable")
+        // The same isolated-world DOM adapter serves the currently owned local document.
+        // Its external identity remains the logical URL; only the engine knows the asset URL.
+        if (isolatedGenerated) {
+            val logical = tab.url
+            if (com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(activityContext)?.browserAiControl != true ||
+                !view.isCurrentGeneratedDocument(logical))
+                return org.json.JSONObject().put("error", "document_unavailable")
+            val expected = request.optString("expected_url")
+            if (expected != logical && expected != com.phlox.tvwebbrowser.activity.main.BridgeGeneratedPage.publicUrl(logical))
+                return org.json.JSONObject().put("error", "page_changed")
+            if (request.optString("action") !in setOf("state", "ready", "inspect", "controls", "read", "locate",
+                    "click", "fill", "select", "check", "form", "probe_observation"))
+                return org.json.JSONObject().put("error", "document_action_unavailable")
+            if (bridgeDocumentPort == null) {
+                bridgeDocumentPort = com.phlox.tvwebbrowser.activity.main.BridgeWebViewDocument(view)
+                return org.json.JSONObject().put("error", "document_reload_required")
+            }
+            val physical = view.url ?: return org.json.JSONObject().put("error", "document_unavailable")
+            val translated = org.json.JSONObject(request.toString()).put("expected_url", physical)
+            return bridgeDocumentPort?.request(translated)
+                ?: org.json.JSONObject().put("error", "document_unavailable")
+        }
         return bridgeDocumentPort?.request(request)
             ?: org.json.JSONObject().put("error", "document_unavailable")
     }''')
@@ -1756,7 +1779,7 @@ preview_engine = replace(preview_engine, '            val webView = WebViewEx(ac
             val webView = WebViewEx(activityContext, webViewCallback, jsInterface,
                 if (isolatedGenerated) WebViewProfiles.generatedPreview() else profile, isolatedGenerated)''')
 preview_engine = replace(preview_engine, '            WebViewVisitedLinks.onViewCreated(activityContext, profile)', '            if (!isolatedGenerated) WebViewVisitedLinks.onViewCreated(activityContext, profile)')
-preview_engine = replace(preview_engine, '            if (!tab.incognito && !com.phlox.tvwebbrowser.AppContext.kidsProfile)\n                bridgeDocumentPort', '            if (!isolatedGenerated && !tab.incognito && !com.phlox.tvwebbrowser.AppContext.kidsProfile)\n                bridgeDocumentPort')
+preview_engine = replace(preview_engine, '            if (!tab.incognito && !com.phlox.tvwebbrowser.AppContext.kidsProfile)\n                bridgeDocumentPort', '            if (!tab.incognito && !com.phlox.tvwebbrowser.AppContext.kidsProfile &&\n                (!isolatedGenerated || com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(activityContext)?.browserAiControl == true))\n                bridgeDocumentPort')
 preview_engine = replace(preview_engine, '    private fun applySiteView(url: String?): Boolean {', '''    private fun applySiteView(url: String?): Boolean {
         if (isolatedGenerated) return false''')
 preview_engine = replace(preview_engine, '    override fun onLongPress(x: Int, y: Int) {', '''    override fun onLongPress(x: Int, y: Int) {

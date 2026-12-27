@@ -328,14 +328,15 @@ wv = replace(wv, '    private var bridgeContextEpoch = 0L', '''    private var b
         // Its external identity remains the logical URL; only the engine knows the asset URL.
         if (isolatedGenerated) {
             val logical = tab.url
-            if (com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(view.context)?.browserAiControl != true ||
+            val themeSample = request.optString("action") == "theme_color"
+            if ((!themeSample && com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(view.context)?.browserAiControl != true) ||
                 !view.isCurrentGeneratedDocument(logical))
                 return org.json.JSONObject().put("error", "document_unavailable")
             val expected = request.optString("expected_url")
             if (expected != logical && expected != com.phlox.tvwebbrowser.activity.main.BridgeGeneratedPage.publicUrl(logical))
                 return org.json.JSONObject().put("error", "page_changed")
             if (request.optString("action") !in setOf("state", "ready", "inspect", "controls", "read", "locate",
-                    "click", "fill", "select", "check", "form", "copy_fragment", "probe_observation", "zoom_fit_probe"))
+                    "click", "fill", "select", "check", "form", "copy_fragment", "probe_observation", "zoom_fit_probe", "theme_color"))
                 return org.json.JSONObject().put("error", "document_action_unavailable")
             if (bridgeDocumentPort == null) {
                 bridgeDocumentPort = com.phlox.tvwebbrowser.activity.main.BridgeWebViewDocument(view)

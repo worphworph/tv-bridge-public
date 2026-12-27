@@ -80,3 +80,24 @@ operation directly. Do not add an extra discovery round trip for each button.
 This is a source-level map. The production relay and ChatGPT tool schema
 remain unchanged until explicitly deployed; Android type checking and
 on-device acceptance are still required before calling V66 verified.
+
+
+## V66 — Shield acceptance, 27 Dec 2026
+
+Verified:
+- Signed V66 (versionCode 141) delivered via existing Termux GitHub downloader; 119,625,004 bytes, checksum verified by script; user installed. About build number and filter-list layout accepted by user.
+- Production relay 0.18, protocol 18 after Browser AI Control enabled; existing pairing retained.
+- native.ui read ALL: 55 settings across seven categories, 1.04 s; interface TV → Auto applied, local execution 8 ms; user confirmed.
+- Example.org page read and site settings in one call (1.06 s), copy first visible paragraph (156 chars, selected true, 1.23 s), bookmark added (0.98 s).
+- IANA new tab, zoom in/out requested and page reload verified; exact numeric zoom not returned.
+- Local interactive test page: form input, select, checkbox, submit resulted in “Test Mariusza | Szybki | Włączony”; details opened and second option selected. Grouped form succeeded but workflow's click observation was false despite visible output; separate read confirmed effect.
+- Wykop: top highlighted “Hity” links are horizontally arranged and not main-feed articles. DOM viewport order alone is insufficient. Read full document and use headings/section structure, not raw first three links. Native click did not reliably navigate; direct verified href navigation was used.
+
+Open source-only follow-ups (no APK build until approved):
+1. Home: search input lacks visible focus outline; engine chooser itself behaves properly. Preserve existing Home style, logical focus and actual input functionality. Test focus transfer between tiles/search/menu, after minimize and refresh.
+2. Native interface state: explicitly report browser chrome visible/hidden, currently open menu/panel, and fullscreen page vs fullscreen media. Add direct show/hide and close settings/dismiss ordinary menus; retain current focus/menu state and protected flows.
+3. DOM workflow: fix summary accessible label; verify visible static text/output as distinct from actionable labels, then use one grouped operation to open menu → find newly revealed option → click → verify. Do not replay unverified actions. Fix false positives/negatives in click observation and stale snapshots. Improve reading page structure (sections, order, geometry) for requests like third article in main feed, not third link in carousel.
+4. Zoom: include actual before/after zoom percentage and current value in state, while retaining normal site-specific storage.
+5. Termux download progress: deferred by user. Later, optional local progress events from existing pull.py to existing TV Bridge progress UI, at most once/second, no polling or new server/process. Keep download, checksum and generic repository behavior unchanged. Do not modify Termux now.
+
+Source-only changes go to public browser main; Cloudflare relay extension remains in private main with existing opt-in. Tests must verify actual device behavior, not merely source or command acknowledgment.

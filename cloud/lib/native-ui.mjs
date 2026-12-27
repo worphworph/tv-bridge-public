@@ -1,0 +1,55 @@
+// Typed browser interface: read native setting groups and apply an explicit bounded group.
+export const nativeUiAction='native.ui';
+const groups=['SEARCH','SITES','APPEARANCE','COLORS','REMOTE','ADVANCED','ABOUT'];
+const menus=['main','lower','site','settings','adblock','filters','bookmarks','downloads','history','site_data'];
+const choice=(...values)=>({type:'string',enum:values});
+const key={type:'string',pattern:'^[A-Z][A-Z0-9_]{0,79}$'};
+const value={type:'string',pattern:'^(true|false|[0-9]{1,5})$'};
+const change={type:'object',properties:{group:choice(...groups),key,expected:value,value},required:['group','key','expected','value'],additionalProperties:false};
+export const nativeUiSpec={mode:choice('read','apply','open'),group:choice('ALL',...groups),target:choice(...menus),expected_url:{type:'string',minLength:1,maxLength:2048},changes:{type:'array',minItems:1,maxItems:8,items:change}};
+const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const exact=(v,keys)=>record(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const validKey=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,79}$/.test(v);
+const validValue=v=>typeof v==='string'&&/^(true|false|[0-9]{1,5})$/.test(v);
+export function validateNativeUiArgs(a){
+ if(a.mode==='read')return exact(a,['mode','group'])&&['ALL',...groups].includes(a.group);
+ if(a.mode==='apply')return exact(a,['mode','changes'])&&Array.isArray(a.changes)&&a.changes.length>=1&&a.changes.length<=8&&
+  a.changes.every(c=>exact(c,['group','key','expected','value'])&&groups.includes(c.group)&&validKey(c.key)&&validValue(c.expected)&&validValue(c.value))&&
+  new Set(a.changes.map(c=>c.group+':'+c.key)).size===a.changes.length;
+ if(a.mode!=='open'||!menus.includes(a.target))return false;
+ if(a.target==='settings')return exact(a,['mode','target','group'])&&groups.includes(a.group);
+ if(['site','site_data'].includes(a.target)){
+  if(!exact(a,['mode','target','expected_url']))return false;
+  try{const u=new URL(a.expected_url);return ['http:','https:'].includes(u.protocol)&&!!u.hostname&&!u.username&&!u.password;}catch{return false;}
+ }
+ return exact(a,['mode','target']);
+}
+function validRow(r){
+ if(!validKey(r?.key))return false;
+ if(r.kind==='local_only')return exact(r,['key','kind']);
+ if(typeof r.restart!=='boolean'||!validValue(r.value))return false;
+ if(r.kind==='toggle')return exact(r,['key','kind','value','restart'])&&['true','false'].includes(r.value);
+ if(r.kind==='choice')return exact(r,['key','kind','value','restart','options'])&&Array.isArray(r.options)&&r.options.length<=64&&r.options.every(x=>typeof x==='string'&&x.length<=120)&&/^\d+$/.test(r.value)&&Number(r.value)<r.options.length;
+ if(r.kind==='slider')return exact(r,['key','kind','value','restart','min','max'])&&Number.isInteger(r.min)&&Number.isInteger(r.max)&&r.min>=0&&r.max<=10000&&/^\d+$/.test(r.value)&&Number(r.value)>=r.min&&Number(r.value)<=r.max;
+ return false;
+}
+function validApplied(rows,plan,complete){
+ return Array.isArray(rows)&&rows.length<=plan.length&&(!complete||rows.length===plan.length)&&rows.every((r,i)=>exact(r,['group','key','value','restart'])&&r.group===plan[i].group&&r.key===plan[i].key&&r.value===plan[i].value&&typeof r.restart==='boolean');
+}
+export function validNativeUiReceipt(step,result){
+ const timing=Object.hasOwn(result??{},'timing'),tail=timing?['timing']:[];
+ if(timing&&(!exact(result.timing,['native_execution_ms'])||!Number.isInteger(result.timing.native_execution_ms)||result.timing.native_execution_ms<0||result.timing.native_execution_ms>300000))return false;
+ if(exact(result,['error',...tail]))return typeof result.error==='string'&&/^[a-z0-9_]{1,120}$/.test(result.error);
+ if(!exact(result,['results','remaining_steps','stop_reason',...tail])||result.remaining_steps!==0||!Array.isArray(result.results)||result.results.length!==1)return false;
+ const r=result.results[0], a=step.args??{};
+ if(r?.action!==nativeUiAction)return false;
+ if(r.state==='rejected'){
+  if(result.stop_reason!=='rejected'||typeof r.error!=='string'||!/^[a-z0-9_]{1,120}$/.test(r.error))return false;
+  return exact(r,['action','state','error'])||a.mode==='apply'&&exact(r,['action','state','error','applied'])&&validApplied(r.applied,a.changes,false);
+ }
+ if(result.stop_reason!=='finished')return false;
+ if(a.mode==='open')return exact(r,['action','state','target'])&&r.state==='menu_requested'&&r.target===a.target;
+ if(a.mode==='apply')return exact(r,['action','state','applied'])&&r.state==='completed'&&validApplied(r.applied,a.changes,true);
+ if(a.mode==='read')return exact(r,['action','state','groups'])&&r.state==='completed'&&Array.isArray(r.groups)&&r.groups.length<=7&&new Set(r.groups.map(g=>g.group)).size===r.groups.length&&r.groups.every(g=>exact(g,['group','rows'])&&groups.includes(g.group)&&(a.group==='ALL'||a.group===g.group)&&Array.isArray(g.rows)&&g.rows.length<=100&&g.rows.every(validRow));
+ return false;
+}

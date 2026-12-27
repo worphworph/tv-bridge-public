@@ -349,7 +349,7 @@ if(route==='poll'||route==='ack'){
   return send(200,{diagnostic_ok:true});
  }
  if(route==='poll'){
-  const pollBody=body(req),requested=pollBody.protocol,protocol=requested===15&&pollBody.publication_recovery===true&&pollBody.native_filters===true?17:requested===16||requested===15&&pollBody.publication_recovery===true?16:requested===15?15:requested===14?14:requested===13?13:requested===12?12:requested===11?11:requested===10?10:requested===9?9:requested===8?8:requested===7?7:requested===6?6:requested===5?5:requested===4?4:requested===3?3:requested===2?2:1;
+  const pollBody=body(req),requested=pollBody.protocol,protocol=requested===15&&pollBody.publication_recovery===true&&pollBody.native_filters===true&&pollBody.native_ui===true?18:requested===15&&pollBody.publication_recovery===true&&pollBody.native_filters===true?17:requested===16||requested===15&&pollBody.publication_recovery===true?16:requested===15?15:requested===14?14:requested===13?13:requested===12?12:requested===11?11:requested===10?10:requested===9?9:requested===8?8:requested===7?7:requested===6?6:requested===5?5:requested===4?4:requested===3?3:requested===2?2:1;
   if(pollBody.mode!==undefined&&!['normal','media','files_only','local_blocked'].includes(pollBody.mode)||pollBody.mode==='files_only'&&protocol<8||pollBody.mode==='local_blocked'&&protocol<9)return send(400,{error:'invalid mode'});
   const mode=pollBody.mode??'normal';
   let cleanupDue=false;

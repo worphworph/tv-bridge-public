@@ -1,0 +1,54 @@
+# Browser AI Control (optional, disabled by default)
+
+## Architecture and workflow
+
+The browser owns UI state, native operations and readback. The relay transports one
+typed, bounded request and a receipt, with existing pairing and file-transfer
+behavior unchanged. No separate process, polling loop, screen stream, or new
+browser engine. Do not duplicate commands that already exist. The local
+Browser AI Control setting controls the additional capabilities. Protocol 18
+is advertised only when the new browser explicitly opts in; protocol 17/16 and
+older clients keep their existing vocabulary. Keep the production Cloudflare
+deployment unchanged while developing this source.
+
+For every feature: inventory the real UI/model handler, reuse that handler,
+preflight the whole group against current state, apply only the explicitly
+requested operations, return per-operation results and final state, stop on
+stale state or uncertain execution. Never replay uncertain operations.
+Test the domain logic and server receipt validation before any combined APK
+build. No individual APK compilation or signing per group.
+
+## Navigation map and audit
+
+| Task group | Existing operations / native surface | Work required |
+|---|---|---|
+| Page and DOM | page.state, page.locate, page.form, page.workflow, page.read, page.controls, page.inspect, page.dom_read, page.click/select/check/fill | Shared document transport for owned local HTML is implemented in source; verify on Shield. Extend bounded workflows for mixed actions; exact text selection/copy and readback still to implement. |
+| Page and tabs | page.open/back/forward/home/reload/stop/scroll/zoom, tabs.open/select/close/list, background open and open_state | Reuse existing operations. Audit pin/move/group close and tab-menu commands; add only missing native adapters. |
+| Menus and general settings | SettingsNavigator/SettingsScreenView/TvShell, native.ui read/apply/open | Source implementation: all ordinary settings categories are discoverable; explicit choice/toggle/slider changes in one request, named menu destinations (main/lower/site/settings/filters/adblock/bookmarks/downloads/history/site_data). Special-purpose fields/actions remain local-only until individually implemented. |
+| Current site | browser.site_settings, browser.request_site_permission, browser.request_temporary_permission, page.site_view; SiteSettingsView | Read extended with view/player/data availability. Group adblock/popups/view/player and selected data-clearing methods; preserve existing local confirmation for permissions/deletion. Avoid reload between independent changes where native model permits. |
+| AdBlock | native.filters, adblock.status/metrics/configure/lists.change/test/measure | Keep existing list-generation guards; use group operation rather than menu traversal. |
+| Bookmarks | bookmarks.list/add/folder/update/delete/open | Existing query and folder tree access, create/rename/move/open, exact-item deletion. Extend bulk tree reads, explicit guarded list of changes/deletions, and batch result. Do not recursively delete folders without explicit scope. |
+| History | history.list/delete | Add search over title/URL and date range, bounded results, selected history ID to a new tab; do not claim playback history if browser only stores page visit. |
+| Downloads | downloads.list/show/open/delete/import_received, downloads.recovery | Reuse current file/record and recovery guards. Audit batched selection and grouped list reads. |
+| Video | video.panel (status/open/close/site auto; detected entries), media.status/play/pause/seek/exit_fullscreen | Existing web-engine controls, not complete TV Bro native player support. Adapter for built-in player, selected detected video, speed/loop/PiP/tracks and permitted download; report capabilities of actual active player; no forced URL discovery when no video was detected. |
+| Appearance | appearance.read/patch, SettingsNavigator | Reuse typed roles and existing confirmation. |
+| Saved sessions, snippets, TTS | sessions.*, snippets.*, tts.* | Existing actions; audit need for grouping. |
+| Private browsing/profile/security | Browser profile routing and local-only settings | No remote reading of incognito data or bypass of protected dialogs. Keep local user controls independent. |
+
+## New settings contract (source, not yet deployed)
+
+- `native.ui {mode:"read",group:"ALL"}`: inventory ordinary settings groups,
+  rows and values/options for supported controls. `local_only` rows do not expose
+  private field values.
+- `native.ui {mode:"apply",changes:[{group:"APPEARANCE",key:"KEEP_SCREEN_ON",expected:"false",value:"true"}]}`:
+  1–8 distinct explicit changes; verify every prior value before execution,
+  check current value again per step, return actual readback. For choice rows
+  use the selected index from the read response, not guesses.
+- `native.ui {mode:"open",target:"settings",group:"SITES"}`: request one named
+  menu. Site and site_data targets also require exact expected_url; the latter
+  opens the current local clearing dialog, not a destructive action.
+
+The operational tool map in TV Bridge Cloudflare should be updated only after
+the complete acceptance suite and deployed schema agree. Never invent a
+capability from this planning document: rows marked work required are not yet
+implemented. No production deployment or APK build as part of this audit.

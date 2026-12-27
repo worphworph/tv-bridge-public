@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateSteps,capabilitiesFor,supportedStep,validProtocol15Receipt,canClaimInMode} from '../lib/actions.mjs';
+const step=(args)=>({action:'native.ui',args});
+test('native UI requires protocol 18; protected modes never claim it',()=>{
+ const s=step({mode:'read',group:'ALL'});
+ assert.equal(supportedStep(s,17),false);assert.equal(supportedStep(s,18),true);
+ assert.equal(capabilitiesFor(17).some(x=>x.action==='native.ui'),false);
+ assert.equal(capabilitiesFor(18).some(x=>x.action==='native.ui'),true);
+ for(const m of ['local_blocked','media','files_only'])assert.equal(canClaimInMode({steps:[s]},m),false);
+ assert.deepEqual(validateSteps([s]),[s]);
+ assert.throws(()=>validateSteps([s,{action:'page.current'}]));
+});
+test('one batch with explicit expected values, exact groups and no duplicate keys',()=>{
+ const c={group:'APPEARANCE',key:'KEEP_SCREEN_ON',expected:'false',value:'true'};
+ const s=step({mode:'apply',changes:[c,{...c,key:'MATCH_FRAME_RATE'}]});
+ assert.deepEqual(validateSteps([s]),[s]);assert.throws(()=>validateSteps([step({mode:'apply',changes:[c,c]})]));
+ assert.throws(()=>validateSteps([step({mode:'apply',changes:[{...c,value:'arbitrary'}]})]));
+ assert.throws(()=>validateSteps([step({mode:'open',target:'site_data'})]));
+ assert.deepEqual(validateSteps([step({mode:'open',target:'site_data',expected_url:'https://example.com/'})]).length,1);
+ assert.throws(()=>validateSteps([step({mode:'open',target:'site_data',expected_url:'file:///secret'})]));
+});
+test('receipts match exact planned results; no secret fields or fake completion',()=>{
+ const c={group:'REMOTE',key:'CURSOR_SPEED',expected:'100',value:'120'};
+ const s=step({mode:'apply',changes:[c]});
+ const result={results:[{action:'native.ui',state:'completed',applied:[{group:'REMOTE',key:'CURSOR_SPEED',value:'120',restart:false}]}],remaining_steps:0,stop_reason:'finished'};
+ assert.equal(validProtocol15Receipt(s,result),true);
+ assert.equal(validProtocol15Receipt(s,{...result,results:[{...result.results[0],applied:[]}]}),false);
+ assert.equal(validProtocol15Receipt(s,{...result,results:[{...result.results[0],applied:[{...result.results[0].applied[0],password:'x'}]}]}),false);
+ const read=step({mode:'read',group:'ALL'});
+ const rr={results:[{action:'native.ui',state:'completed',groups:[{group:'ADVANCED',rows:[{key:'PROXY_PASSWORD',kind:'local_only'}]}]}],remaining_steps:0,stop_reason:'finished'};
+ assert.equal(validProtocol15Receipt(read,rr),true);
+ rr.results[0].groups[0].rows[0].value='secret';assert.equal(validProtocol15Receipt(read,rr),false);
+});

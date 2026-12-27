@@ -207,7 +207,7 @@
         val first = steps?.optJSONObject(0)
         if (steps != null && first != null) {
             fun isolated(action: String) = BridgeGeneratedCommands.handles(action) ||
-                action in setOf("appearance.read", "appearance.patch", "browser.screenshot", "page.dom_read", "downloads.recovery", "native.filters")
+                action in setOf("appearance.read", "appearance.patch", "browser.screenshot", "page.dom_read", "downloads.recovery", "native.filters", "native.ui")
             // The authenticated worker already requires standalone p15 requests. Fail closed
             // here too, before executing even the first action from a malformed batch.
             if (steps.length() > 1 && (0 until steps.length()).any {
@@ -218,6 +218,9 @@
             val action = first.optString("action")
             if (action == "native.filters")
                 return executeNativeFilterBridge(first, steps.length() == 1,
+                    command.optLong("local_claim_deadline", 0L))
+            if (action == "native.ui")
+                return executeBrowserAiControl(first, steps.length() == 1,
                     command.optLong("local_claim_deadline", 0L))
             if (action == "downloads.recovery") {
                 bridgeAfterAck = null
@@ -239,6 +242,26 @@
                 return executeSafeObservationBridge(first, steps.length() == 1)
         }
         return executeBridgeLegacy(command)
+    }
+
+    private fun executeBrowserAiControl(step: org.json.JSONObject, standalone: Boolean,
+                                        deadline: Long): org.json.JSONObject {
+        bridgeAfterAck = null
+        fun receipt(row: org.json.JSONObject): org.json.JSONObject =
+            org.json.JSONObject().put("results",org.json.JSONArray().put(row.put("action","native.ui")))
+                .put("remaining_steps",0).put("stop_reason",if(row.optString("state")=="rejected")"rejected" else "finished")
+        fun reject(reason: String) = receipt(BrowserAiControl.rejection(reason))
+        if (!standalone || android.os.SystemClock.elapsedRealtime() >= deadline) return reject("claim_deadline")
+        if (BridgeConfig.read(this@MainActivity)?.browserAiControl != true) return reject("browser_ai_control_disabled")
+        bridgeProtocol15ReaderDenial(controller.currentTab.value)?.let { return reject(it) }
+        val args=step.optJSONObject("args") ?: return reject("invalid_args")
+        if (args.optString("target") in setOf("site","site_data")) {
+            val tab=controller.currentTab.value ?: return reject("no_active_tab")
+            if (!tvBridge.validPage(tab.url) || args.optString("expected_url") != tab.url || tab.loading)
+                return reject("site_changed")
+        }
+        return try { receipt(shell.bridgeAiControl(args)) }
+        catch (_: Exception) { reject("interface_operation_unconfirmed") }
     }
 
     /** First experimental native action. It intentionally does not open or traverse dialogs. */
@@ -631,6 +654,9 @@
                             .put("popup_block_level", saved?.popupBlockLevel ?: com.phlox.tvwebbrowser.model.HostConfig.DEFAULT_BLOCK_POPUPS_VALUE)
                             .put("effective_popup_block_level", if (BridgeSiteLeases.remaining(tab,"popups") > 0) com.phlox.tvwebbrowser.model.HostConfig.POPUP_BLOCK_NONE else saved?.popupBlockLevel ?: com.phlox.tvwebbrowser.model.HostConfig.DEFAULT_BLOCK_POPUPS_VALUE)
                             .put("blocked_ads", tab.blockedAds).put("blocked_popups", tab.blockedPopups)
+                            .put("site_view", state.siteView.name).put("site_view_available", state.siteViewAvailable)
+                            .put("site_view_is_default", state.siteViewIsDefault).put("player", state.player.name)
+                            .put("player_is_default", state.playerIsDefault).put("site_data_clearable", state.siteDataClearable)
                             .put("engine", BridgeEngineSelection.active)
                             .put("webview_provider_version", if (BridgeEngineSelection.active == BridgeEngineSelection.CHROMIUM) BridgeEngineSelection.providerVersion() ?: org.json.JSONObject.NULL else org.json.JSONObject.NULL)
                             .put("engine_tracking_protection_supported", BridgeEngineSelection.active == BridgeEngineSelection.GECKO)

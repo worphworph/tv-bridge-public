@@ -2193,4 +2193,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     runpy.run_path(str(here/'v62/background_close_chrome.py'))['apply'](root)
     import background_thumbnail_overlay
     background_thumbnail_overlay.apply(root, here)
+    import browser_ai_control_overlay
+    browser_ai_control_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

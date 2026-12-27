@@ -80,3 +80,10 @@ test('group tabs by exact identity without touching legacy commands',()=>{
  assert.throws(()=>validateSteps([{...t,args:{...t.args,items:[t.args.items[0],t.args.items[0]]}}]));
  assert.throws(()=>validateSteps([t,{action:'tabs.list',args:{}}]));
 });
+
+test('mixed form and verified click use one workflow, opt-in protocol 18',()=>{
+ const task={action:'page.workflow',args:{expected_url:'https://example.org',form:{snapshot_id:'a'.repeat(32),items:[{action:'fill',element_id:1,text:'hello'}]},items:[{action:'click',label:'Apply',verify_label:'Saved'}]}};
+ assert.equal(supportedStep(task,17),false);assert.equal(supportedStep(task,18),true);
+ assert.deepEqual(validateSteps([task]),[task]);
+ assert.throws(()=>validateSteps([{...task,args:{...task.args,form:{snapshot_id:'a'.repeat(32),items:[{action:'fill_snippet',element_id:1,snippet_id:'b'.repeat(32),revision:1}]}}}]));
+});

@@ -586,7 +586,7 @@
                     val localDocument = com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(controller.currentTab.value?.url) &&
                         BridgeConfig.read(this@MainActivity)?.browserAiControl == true
                     val documentAction = action in setOf("page.state","page.inspect","page.controls","page.read",
-                        "page.locate","page.click","page.fill","page.select","page.check","page.form","page.copy")
+                        "page.locate","page.click","page.fill","page.select","page.check","page.form","page.workflow","page.copy")
                     val snippetForm = action == "page.form" && a.optJSONArray("items")?.let { items ->
                         (0 until items.length()).any { items.optJSONObject(it)?.optString("action") == "fill_snippet" }
                     } == true
@@ -850,6 +850,10 @@
                         require(steps.length() == 1 && a.has("expected_url"))
                         val tab = current()
                         val url = a.getString("expected_url")
+                        val rawUrl=tab.url
+                        require(BridgeGeneratedPage.publicUrl(rawUrl)==url || rawUrl==url)
+                        val initialForm=a.optJSONObject("form")
+                        if(initialForm!=null)require(BridgeConfig.read(this@MainActivity)?.browserAiControl==true)
                         val items = a.getJSONArray("items")
                         require(items.length() in 1..3)
                         // Validate every item before the first mutation.
@@ -863,7 +867,7 @@
                             require(item.optInt("observe_ms", 1200) in 200..6000)
                             require(!item.has("tag") || item.getString("tag") in listOf("a","button","summary","input","div","span","li"))
                         }
-                        fun sameWorkflowPage() = controller.currentTab.value === tab && tab.url == url &&
+                        fun sameWorkflowPage() = controller.currentTab.value === tab && tab.url == rawUrl &&
                             !tab.incognito && !tab.loading && tab.isWebEngineCreated && hasWindowFocus() &&
                             !shell.takesDpad() && !isFinishing && space == BrowserSpace.MAIN && !switchingSpace && !isFullscreen &&
                             !com.phlox.tvwebbrowser.AppContext.kidsProfile
@@ -875,7 +879,22 @@
                         val workflowRows = org.json.JSONArray()
                         var verifiedCount = 0
                         var reason = "finished"
+                        val total=items.length()+(if(initialForm!=null)1 else 0)
+                        if(initialForm!=null) {
+                            require(initialForm.keys().asSequence().toSet()==setOf("snapshot_id","items"))
+                            val fields=initialForm.getJSONArray("items")
+                            require(fields.length() in 1..8 && (0 until fields.length()).all{
+                                fields.getJSONObject(it).optString("action") in setOf("fill","select","check")
+                            })
+                            val args=org.json.JSONObject(initialForm.toString()).put("expected_url",url)
+                                .put("action","form").put("expected_document_id",documentId)
+                            val result=tab.webEngine.bridgeDocument(args)
+                            val observed=result.optBoolean("observed") && result.optInt("remaining_items",-1)==0
+                            workflowRows.put(org.json.JSONObject().put("index",0).put("state",result.optString("state","rejected")).put("observed",observed))
+                            if(observed && sameWorkflowPage())verifiedCount++ else reason="form_unverified"
+                        }
                         for (n in 0 until items.length()) {
+                            if(reason!="finished")break
                             if (!sameWorkflowPage()) { reason = "page_or_browser_changed"; break }
                             if (android.os.SystemClock.elapsedRealtime() >= deadline) { reason = "time_budget"; break }
                             val item = items.getJSONObject(n)
@@ -890,7 +909,7 @@
                             val result = executeBridge(command)
                             val row = result.optJSONArray("results")?.optJSONObject(0)
                             val observed = row?.optJSONObject("observation")?.optBoolean("verified") == true
-                            val compact = org.json.JSONObject().put("index", n).put("state", row?.optString("state") ?: "unavailable")
+                            val compact = org.json.JSONObject().put("index", n+(if(initialForm!=null)1 else 0)).put("state", row?.optString("state") ?: "unavailable")
                                 .put("observed", observed)
                             row?.optString("error")?.takeIf { it.isNotEmpty() }?.let { compact.put("error", it) }
                             row?.optJSONObject("observation")?.optString("kind")?.let { compact.put("observation", it) }
@@ -903,10 +922,10 @@
                             }
                             verifiedCount++
                         }
-                        val verified = verifiedCount == items.length()
+                        val verified = verifiedCount == total
                         out.put("state", if (workflowRows.length() == 0) "rejected" else "input_requested")
                             .put("workflow", org.json.JSONObject().put("items", workflowRows).put("verified", verified)
-                                .put("verified_items", verifiedCount).put("remaining_items", items.length() - workflowRows.length())
+                                .put("verified_items", verifiedCount).put("remaining_items", total - workflowRows.length())
                                 .put("stop_reason", reason))
                             .put("observation", org.json.JSONObject().put("verified", verified)
                                 .put("kind", if (verified) "workflow_verified" else reason))
@@ -959,7 +978,7 @@
                                 require(textSize <= 12000) { "form_text_limit" }
                                 resolved.put(item)
                             }
-                            require(controller.currentTab.value === tab && tab.url == a.getString("expected_url") &&
+                            require(controller.currentTab.value === tab && (tab.url == a.getString("expected_url") || BridgeGeneratedPage.publicUrl(tab.url)==a.getString("expected_url")) &&
                                 !tab.loading && hasWindowFocus() && !shell.takesDpad() && !tab.incognito &&
                                 space == BrowserSpace.MAIN && !switchingSpace && !isFullscreen)
                             request.put("items",resolved)

@@ -22,7 +22,7 @@ build. No individual APK compilation or signing per group.
 
 | Task group | Existing operations / native surface | Work required |
 |---|---|---|
-| Page and DOM | page.state, page.locate, page.form, page.workflow, page.read, page.controls, page.inspect, page.dom_read, page.click/select/check/fill | Shared document transport for owned local HTML is implemented in source; verify on Shield. Source: page.copy verifies explicitly given visible text, optional Range selection and local clipboard. Extend bounded workflows for mixed actions; verify on Shield. |
+| Page and DOM | page.state, page.locate, page.form, page.workflow, page.read, page.controls, page.inspect, page.dom_read, page.click/select/check/fill | Shared document transport for owned local HTML is implemented in source; verify on Shield. Source: page.copy verifies explicitly given visible text, optional Range selection and local clipboard. Mixed workflow can prefill a guarded form (up to 8 fields) and perform up to 3 subsequent verified clicks, in one request; same document identity required. Verify on Shield. |
 | Page and tabs | page.open/back/forward/home/reload/stop/scroll/zoom, tabs.open/select/close/list, background open and open_state | Reuse existing operations. Source: tabs.batch closes, pins/unpins exact tab IDs or reorders a complete tab list (up to 25), existing pinned ordering preserved. |
 | Menus and general settings | SettingsNavigator/SettingsScreenView/TvShell, native.ui read/apply/open | Source implementation: all ordinary settings categories are discoverable; explicit choice/toggle/slider changes in one request, named menu destinations (main/lower/site/settings/filters/adblock/bookmarks/downloads/history/site_data). Special-purpose fields/actions remain local-only until individually implemented. |
 | Current site | browser.site_settings, browser.request_site_permission, browser.request_temporary_permission, page.site_view; SiteSettingsView | Read extended with view/player/data availability. Source: native.ui site_apply groups AdBlock, popup level, view, player and selected cookie/storage/cache clearing under expected site revision. One local confirmation for permission reductions or clearing site data; one reload after applying grouped changes. Verify on Shield. |
@@ -54,3 +54,29 @@ capability from this planning document: rows marked work required are not yet
 implemented. No production deployment or APK build as part of this audit.
 
 - `native.ui {mode:"site_apply",expected_url:"https://example.org/",expected_revision:"<site_revision>",site_view:"TABLET",player:"BUILT_IN"}`: use revision from browser.site_settings. Optional adblock_enabled, popup_level (0–3), clear_cookies/storage/cache. One explicit batch; read browser.site_settings after completion.
+
+## Compact command map for the optional tool extension
+
+Use the current protocol/capabilities once per session; when version 18 is
+available and the user has enabled Browser AI Control, choose the relevant
+operation directly. Do not add an extra discovery round trip for each button.
+
+* Browser preferences: native.ui read → apply or open; current site:
+  browser.site_settings → native.ui site_apply.
+* Tabs: tabs.list → tabs.batch (close, pin, unpin, reorder); tabs.open_state
+  for new navigation followed by state.
+* Page task: page.state/controls/locate → page.form or page.workflow;
+  page.read for visible text, page.copy for an exact fragment; screenshots
+  only for actual visual inspection.
+* Library: bookmarks.list → bookmarks.batch (move, delete, reorder) or
+  bookmarks.folder; history.list with query/date bounds → history.open.
+* Video: video.panel status → play by video_id; media.status →
+  media.configure for track choices/speed/loop, or play/pause/seek/pip/download.
+  Report unavailable controls for the actual player rather than guessing.
+* Filters: native.filters and existing AdBlock operations.
+* Downloads and saved sessions: use existing downloads.* and sessions.*.
+  Reconcile delivery by command ID; never rerun an uncertain action.
+
+This is a source-level map. The production relay and ChatGPT tool schema
+remain unchanged until explicitly deployed; Android type checking and
+on-device acceptance are still required before calling V66 verified.

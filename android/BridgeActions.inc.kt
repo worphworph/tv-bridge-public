@@ -1217,13 +1217,17 @@
             BridgeEngineSelection.logTestAction(action, "start")
             try {
                 if (action == "tabs.open") require(!a.has("background") || a.opt("background") is Boolean)
+                val preserveDomChrome = shell is TvShell && action in setOf("page.click","page.fill","page.fill_snippet","page.select","page.check","page.form","page.workflow","page.locate")
                 val backgroundTab = action == "tabs.open" && a.optBoolean("background", false)
                 if (!backgroundTab && action in setOf("page.open", "page.open_state", "page.back", "page.forward",
                         "page.reload", "page.reload_state", "page.home", "page.open_html",
                         "page.scroll", "page.click_cursor", "page.zoom", "page.click", "page.fill",
                         "page.fill_snippet", "page.select", "page.check", "page.form", "page.workflow",
                         "page.locate", "tabs.open", "tabs.open_state", "tabs.select", "tabs.close")) {
-                    val ready = kotlinx.coroutines.withTimeoutOrNull(1200L) {
+                    // DOM input has its own isolated transport and needs no physical focus change.
+                    // Preserve the user's explicit page/chrome mode; reject protected overlays.
+                    val ready = if (preserveDomChrome) shell.bridgeBackgroundCloseAllowed()
+                    else kotlinx.coroutines.withTimeoutOrNull(1200L) {
                         var state = shell.bridgePreparePageInput()
                         while (state == "closing") {
                             kotlinx.coroutines.delay(25)

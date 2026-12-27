@@ -27,6 +27,59 @@ def apply(root,here):
         else com.phlox.tvwebbrowser.activity.main.BrowserAiControl.rejection("settings_unavailable")
 
     fun show(category: Category? = null) {''')
+    inline=base/'view/InlineAddressCompletion.kt'
+    update(inline,'    fun replaceText(text: String) {','    fun replaceText(text: String, notifyTyped: Boolean = true) {')
+    update(inline,'        if (active) onTyped(text)','        if (active && notifyTyped) onTyped(text)')
+    suggestions=base/'AddressSuggestions.kt'
+    update(suggestions,'    /** The text of the field changed: the rows follow it */','''    /** Remote edits are exact drafts, not typing: clear stale suggestion work without discarding history. */
+    internal fun quietDraft(text: String) {
+        searchJob?.cancel()
+        suggestJob?.cancel()
+        initialText = text
+        query = text
+        pages = emptyList()
+        searches = emptyList()
+        asking = false
+        render(emptyList())
+    }
+
+    /** The text of the field changed: the rows follow it */''')
+    # Test the actual upstream completion/suggestion classes on the pinned source.
+    testbase=root/'app/src/test/java/com/phlox/tvwebbrowser/activity/main'
+    update(testbase/'view/InlineAddressCompletionTest.kt','    @Test\n    fun theRestOfTheAddressIsAddedAndSelected() {','''    @Test
+    fun remoteDraftIsExactAndDoesNotTriggerSuggestions() {
+        completion.start()
+        type("yo")
+        val before=typed.toList()
+        completion.replaceText("https://example.org",notifyTyped=false)
+        idle()
+        assertField("https://example.org",19,19)
+        assertEquals(before,typed)
+        assertNull(completion.urlFor("https://example.org"))
+        type("/test")
+        assertEquals("https://example.org/test",typed.last())
+    }
+
+    @Test
+    fun theRestOfTheAddressIsAddedAndSelected() {''')
+    update(testbase/'AddressSuggestionsTest.kt','    @Test\n    fun visitsOfAUrlMakeOneEntryWithTheLatestTitle() {','''    @Test
+    fun remoteDraftClearsSuggestionsWithoutAskingEngine() {
+        val engine=FakeEngine { listOf(it+" test") }
+        val suggestions=suggestions(engine,visit("https://example.org","Example Domain"))
+        suggestions.start("")
+        suggestions.query("example")
+        val asked=engine.asked.toList()
+        suggestions.quietDraft("https://example.org")
+        assertEquals(asked,engine.asked)
+        assertTrue(rendered.last().isEmpty())
+        suggestions.query("alpha")
+        assertTrue("alpha" in engine.asked)
+        suggestions.stop()
+    }
+
+    @Test
+    fun visitsOfAUrlMakeOneEntryWithTheLatestTitle() {''')
+    (testbase/'BridgeDocumentReplyScopeTest.kt').write_bytes((here/'BridgeDocumentReplyScopeTest.kt').read_bytes())
     bar=base/'view/ActionBar.kt'
     update(bar,'    fun isEditingAddress(): Boolean = editing','''    internal fun bridgeAiAddressDraft(): String =
         if(editing)vb.etUrl.text.toString() else BridgeDisplayText.editableAddress(rawAddress)
@@ -38,7 +91,11 @@ def apply(root,here):
         if(editingText.length>BridgeDisplayText.ADDRESS_EDITOR_LIMIT||editingText.any{it.isISOControl()})return null
         if(!editing)startEditing(selectAllLater=false,showKeyboard=false)
         if(vb.etUrl.text.toString()!=before)return null
-        vb.etUrl.setText(editingText)
+        suggestions?.quietDraft(editingText)
+        suggestionsView?.clearHighlight()
+        val completion=inlineCompletion
+        if(completion!=null)completion.replaceText(editingText,notifyTyped=false)
+        else vb.etUrl.setText(editingText)
         vb.etUrl.setSelection((start+text.length).coerceAtMost(vb.etUrl.length()))
         return if(vb.etUrl.text.toString()==editingText)editingText.length else null
     }

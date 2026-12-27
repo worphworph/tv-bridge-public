@@ -1,4 +1,4 @@
-import os, subprocess, tempfile, unittest
+import json, os, subprocess, tempfile, unittest
 from pathlib import Path
 import adaptive_top_bottom_fixture
 import tab_restore_fixture
@@ -578,7 +578,10 @@ observer.observe(doc, { childList: true, subtree: true, attributes: true, attrib
             self.assertIn('webExtensionTypeFromDestination',(root/'adblock/src/main/java/com/phlox/tvwebbrowser/adblock/ResourceType.kt').read_text())
             self.assertIn('const val VERSION = 9',(root/'adblock/src/main/java/com/phlox/tvwebbrowser/adblock/FilterCompiler.kt').read_text())
             self.assertIn('nativeHasRulesAreIsolatedAndRespectExceptions',(root/'adblock/src/test/java/com/phlox/tvwebbrowser/adblock/HidingTest.kt').read_text())
-            self.assertIn('versionCode = 143',g.read_text())
+            request = json.loads((PATCH.parents[1]/'.github/build-request.json').read_text())
+            version = request['version_code']
+            self.assertEqual(request['release'], f'V{version - 75}')
+            self.assertIn(f'versionCode = {version}',g.read_text())
             about = (a.parent/'SettingsNavigator.kt').read_text()
             self.assertIn('Row.Info(Key.INFO, "TV Bridge V${com.phlox.tvwebbrowser.BuildConfig.VERSION_CODE - 75}",', about)
             self.assertNotIn('Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),', about)

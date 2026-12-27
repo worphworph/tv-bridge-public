@@ -29,7 +29,8 @@ class CursorLifecycleTests(unittest.TestCase):
         self.assertNotIn('session.engine.showHomeLogicalFocus(homeTargetRect(target))',source)
         js=(Path(__file__).resolve().parents[1]/'android/v59/home_focus.js').read_text()
         self.assertIn("s.painted.removeAttribute('data-tvbridge-home-selected')",js)
-        self.assertIn("node.setAttribute('data-tvbridge-home-selected','')",js)
+        self.assertIn("var visual=node===query&&pill?pill:node;",js)
+        self.assertIn("visual.setAttribute('data-tvbridge-home-selected','');s.painted=visual;",js)
 
     def test_cover_resets_only_entering_hidden_and_preserves_motion(self):
         src='''    fun cancelActiveGestures() {

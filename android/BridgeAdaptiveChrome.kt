@@ -219,15 +219,17 @@ internal class BridgeAdaptiveChrome(
             if (!stillCurrent(ticket)) return@launch
             val tab = ticket.tab
             val generated = BridgeGeneratedPreview.isUrl(url)
-            val local = if (generated) withContext(Dispatchers.Default) {
-                BridgeGeneratedPreview.themeColor(url)
-            } else null
+            // Preserve the exact saved Home palette policy. Other owned generated
+            // pages use the same visible-surface heuristic as websites.
+            val savedHome = generated && withContext(Dispatchers.Default) { BridgeGeneratedPreview.homeUrl(activity) == url }
             if (!stillCurrent(ticket)) return@launch
-            if (local != null) {
-                finish(ticket, local, "generated")
+            if (savedHome) {
+                val local = withContext(Dispatchers.Default) { BridgeGeneratedPreview.themeColor(url) }
+                if (!stillCurrent(ticket)) return@launch
+                finish(ticket, local, if (local != null) "generated" else "manual")
                 return@launch
             }
-            var document = if (generated) Sample(null,"none","unsupported_document") else readDocument(tab,url)
+            var document = readDocument(tab,url)
             // One retry only when document transport is not ready; never for
             // a valid neutral colour, absence of meta, or ordinary focus.
             if (document.rgb == null && document.status in setOf("not_ready","document_unavailable","document_busy","page_changed")) {
@@ -236,6 +238,13 @@ internal class BridgeAdaptiveChrome(
                 document = readDocument(tab,url)
             }
             if (!stillCurrent(ticket)) return@launch
+            // Unsupported providers may still honor explicit generated metadata,
+            // never infer a stale or guessed colour from another page.
+            if (generated && document.rgb == null && document.status != "no_color") {
+                val local = withContext(Dispatchers.Default) { BridgeGeneratedPreview.themeColor(url) }
+                if (!stillCurrent(ticket)) return@launch
+                if (local != null) document = Sample(local,"generated","ok")
+            }
             // A page's visible surface (or explicit metadata only when the
             // surface is unavailable) owns the chrome. Logos and favicons
             // are never a theme source, especially on neutral dark pages.
@@ -255,7 +264,7 @@ internal class BridgeAdaptiveChrome(
     }
 
     private suspend fun readDocument(tab: BrowserTab, url: String): Sample {
-        if (!BridgeGeneratedPreview.isWebUrl(url) || !tab.isWebEngineCreated)
+        if ((!BridgeGeneratedPreview.isWebUrl(url) && !BridgeGeneratedPreview.isUrl(url)) || !tab.isWebEngineCreated)
             return Sample(null, "none", "unsupported_document")
         val result = try {
             tab.webEngine.bridgeDocument(JSONObject().put("action", "theme_color").put("expected_url", url))

@@ -70,7 +70,7 @@ def apply(root, here=None):
 
     private fun adaptiveThumbnailSource(sourceUrl: String) =
         sourceUrl.startsWith("https://", true) || sourceUrl.startsWith("http://", true) ||
-            sourceUrl.startsWith("data:text/html;charset=utf-8;tvbridge=1;base64,")
+            com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(sourceUrl)
 
     fun adaptiveRgbFor(sourceUrl: String, epoch: Long): Int? =
         if (incognito || !adaptiveThumbnailSource(sourceUrl) || epoch < 0L) null
@@ -444,9 +444,13 @@ def apply(root, here=None):
             AppContext.kidsProfile) return
         val sourceUrl = tab.url
         val key = matchingHomeThumbnailKey(tab)
-        if (sourceUrl.startsWith("data:", true) && key == null) return
+        // An issued generated page can associate RGB with its live bitmap,
+        // but only the saved Home may write a persistent RGB sidecar.
+        val generated = com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(sourceUrl)
+        if (sourceUrl.startsWith("data:", true) && !generated) return
         if (!tab.recordAdaptiveSample(epoch, rgb)) return
         if (tab.hasCurrentDocumentThumbnail()) sendUiEvent(BrowserUiEvent.ThumbnailUpdated(tab))
+        if (generated && key == null) return
         val name = tab.exactPersistedThumbnailName(epoch) ?: return
         writes.enqueue {
             if (tab in tabsStates && !tab.incognito && !AppContext.kidsProfile && tab.url == sourceUrl &&
@@ -662,6 +666,30 @@ def apply(root, here=None):
     }
 
     @Test
+    fun ephemeralGeneratedSampleRequiresExactDocumentAndBitmap() {
+        val url = com.phlox.tvwebbrowser.BridgeGeneratedPreview.render("Preview", "<body style='background:#123456'>test</body>")
+        val tab = BrowserTab(url = url)
+        tab.pageUrl = url
+        tab.bridgeAdaptiveDocumentEpoch = 2
+        tab.bridgeAdaptiveCommittedEpoch = 2
+        val image = thumbnail()
+        tab.updateThumbnail(image)
+        assertFalse(tab.recordAdaptiveSample(1, 0x345678))
+        assertTrue(tab.recordAdaptiveSample(2, 0x123456))
+        assertEquals(0x123456, tab.bridgeSnapshotAdaptiveRgb(image))
+        assertNull(tab.exactPersistedThumbnailName(2))
+        assertNull(tab.bridgeSnapshotAdaptiveRgb(thumbnail()))
+        tab.thumbnailWriteSucceeded(tab.takePendingThumbnail()!!)
+        assertEquals(0x123456, tab.bridgeSnapshotAdaptiveRgb(image))
+        tab.url = com.phlox.tvwebbrowser.BridgeGeneratedPreview.render("Other", "<p>Different</p>")
+        assertNull(tab.bridgeSnapshotAdaptiveRgb(image))
+        assertFalse(tab.recordAdaptiveSample(2, 0xabcdef))
+        tab.url = "data:text/html;charset=utf-8;tvbridge=1;base64,invalid"
+        tab.pageUrl = tab.url
+        assertFalse(tab.recordAdaptiveSample(2, 0xabcdef))
+    }
+
+    @Test
     fun changedEncodedImageRejectsOldSidecarWithoutBlockingBitmap() {
         val name = store.writeThumbnail(thumbnail(),null)!!
         store.writeThumbnailRgb(name,"https://example.com/",0x123456)
@@ -675,7 +703,7 @@ def apply(root, here=None):
 
     @Test
     fun savedHomeRgbRestoresOnlyForTheExactPrivateDocumentAndBitmap() {
-        val url = "data:text/html;charset=utf-8;tvbridge=1;base64,home"
+        val url = com.phlox.tvwebbrowser.BridgeGeneratedPreview.render("Home", "<p>Home</p>")
         val key = BridgeThumbnailRgb.sourceDigest(url).joinToString("") { "%02x".format(it.toInt() and 255) }
         val tab = BrowserTab(url = url)
         tab.pageUrl = url
@@ -761,3 +789,34 @@ def apply(root, here=None):
         tab.thumbnailWriteFailed(write)
         assertSame(newer, tab.takePendingThumbnail()?.bitmap)
     }''')
+
+    controller_test=tests/'browser/BrowserControllerTabsTest.kt'
+    replace(controller_test, '''    @Test
+    fun closingCurrentTabSelectsTheOneTakingItsPlace() {''','''    @Test
+    fun generatedNonHomeAdaptiveRgbStaysWithLiveThumbnailOnly() {
+        val url = com.phlox.tvwebbrowser.BridgeGeneratedPreview.render("Preview","<body style='background:#123456'>test</body>")
+        val (tab) = open(url)
+        tab.pageUrl = url
+        tab.loading = false
+        tab.bridgeAdaptiveDocumentEpoch = 2
+        tab.bridgeAdaptiveCommittedEpoch = 2
+        val image = android.graphics.Bitmap.createBitmap(32,18,android.graphics.Bitmap.Config.RGB_565)
+        tab.updateThumbnail(image)
+        controller.bridgeRecordAdaptiveSample(tab,1,0x345678,"body")
+        assertNull(tab.bridgeSnapshotAdaptiveRgb(image))
+        controller.bridgeRecordAdaptiveSample(tab,2,0x123456,"body")
+        assertEquals(0x123456,tab.bridgeSnapshotAdaptiveRgb(image))
+        awaitWrite(controller.saveThumbnail(tab))
+        awaitWrites()
+        assertNull(tab.thumbnailHash)
+        assertNull(tab.exactPersistedThumbnailName(2))
+        assertEquals(0x123456, tab.bridgeSnapshotAdaptiveRgb(image))
+        db.query("SELECT url, thumbnailHash FROM tabs WHERE id = ?",arrayOf(tab.id.toString())).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("about:blank",c.getString(0))
+            assertTrue(c.isNull(1))
+        }
+    }
+
+    @Test
+    fun closingCurrentTabSelectsTheOneTakingItsPlace() {''')

@@ -369,7 +369,7 @@
         val first = steps?.optJSONObject(0)
         if (steps != null && first != null) {
             fun isolated(action: String) = BridgeGeneratedCommands.handles(action) ||
-                action in setOf("appearance.read", "appearance.patch", "browser.screenshot", "page.dom_read", "downloads.recovery", "native.filters", "native.ui")
+                action in setOf("appearance.read", "appearance.patch", "browser.screenshot", "page.dom_read", "downloads.recovery", "native.filters", "native.ui", "page.zoom_fit")
             // The authenticated worker already requires standalone p15 requests. Fail closed
             // here too, before executing even the first action from a malformed batch.
             if (steps.length() > 1 && (0 until steps.length()).any {
@@ -378,6 +378,8 @@
                 return org.json.JSONObject().put("error", "invalid_standalone_action")
             }
             val action = first.optString("action")
+            if (action == "page.zoom_fit")
+                return executeSmartZoomBridge(first, steps.length()==1, command.optLong("local_claim_deadline",0L))
             if (action == "native.filters")
                 return executeNativeFilterBridge(first, steps.length() == 1,
                     command.optLong("local_claim_deadline", 0L))
@@ -404,6 +406,31 @@
                 return executeSafeObservationBridge(first, steps.length() == 1)
         }
         return executeBridgeLegacy(command)
+    }
+
+    private suspend fun executeSmartZoomBridge(step:org.json.JSONObject,standalone:Boolean,deadline:Long):org.json.JSONObject {
+        bridgeAfterAck=null
+        fun receipt(row:org.json.JSONObject)=org.json.JSONObject().put("results",org.json.JSONArray().put(row.put("action","page.zoom_fit")))
+            .put("remaining_steps",0).put("stop_reason",if(row.optString("state")=="rejected")"rejected" else "finished")
+        fun reject(reason:String)=receipt(org.json.JSONObject().put("state","rejected").put("error",reason))
+        if(!standalone||android.os.SystemClock.elapsedRealtime()>=deadline)return reject("claim_deadline")
+        if(BridgeConfig.read(this@MainActivity)?.browserAiControl!=true)return reject("browser_ai_control_disabled")
+        val args=step.optJSONObject("args")?:return reject("invalid_args")
+        if(args.keys().asSequence().any { it !in setOf("expected_url","target") }||!args.has("expected_url"))return reject("invalid_args")
+        val expected=args.optString("expected_url")
+        val tab=controller.currentTab.value?:return reject("no_active_tab")
+        if(expected!=tab.url&&expected!=BridgeGeneratedPage.publicUrl(tab.url))return reject("page_changed")
+        if(BridgeGeneratedPage.isPage(tab.url)&&!com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(tab.url))return reject("generated_page_isolated")
+        if(!tab.isWebEngineCreated)return reject("document_unavailable")
+        val engine=tab.webEngine as? com.phlox.tvwebbrowser.webengine.webview.WebViewWebEngine ?: return reject("unsupported_engine")
+        fun valid()=tabsLoaded&&controller.currentTab.value===tab&&tab.isWebEngineCreated&&tab.webEngine===engine&&
+            (expected==tab.url||expected==BridgeGeneratedPage.publicUrl(tab.url))&&!tab.loading&&!tab.incognito&&
+            space==BrowserSpace.MAIN&&!com.phlox.tvwebbrowser.AppContext.kidsProfile&&hasWindowFocus()&&
+            !switchingSpace&&!isFullscreen&&!isFinishing&&!isDestroyed&&!shell.takesDpad()&&
+            BridgeRuntime.readerAllowed(this@MainActivity)&&android.os.SystemClock.elapsedRealtime()<deadline&&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        if(!valid())return reject("document_unavailable")
+        return receipt(engine.bridgeZoomFit(expected,args.optString("target","auto"),::valid))
     }
 
     private suspend fun executeBrowserAiControl(step: org.json.JSONObject, standalone: Boolean,

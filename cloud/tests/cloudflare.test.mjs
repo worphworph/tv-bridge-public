@@ -545,3 +545,21 @@ test('native filters is negotiated only by new Android, guarded, claimed once an
  assert.equal(receipt.execution.outcome,'requested');
  assert.equal(receipt.execution.effect_verified,false);
 });
+
+test('protocol 20 smart fit capability requires the new device flag, old 19 cannot claim it',async()=>{
+ const {tool,call}=harness();
+ const old={protocol:15,publication_recovery:true,native_filters:true,native_ui:true,native_ui_state:true};
+ const step={action:'page.zoom_fit',args:{expected_url:'https://example.test/form',target:'form'}};
+ await call('/device/poll',old);
+ const caps19=await tool('tv_capabilities');
+ assert.equal(caps19.protocol,19);assert.ok(!caps19.actions.some(x=>x.action===step.action));
+ assert.equal((await tool('tv_action',{steps:[step],wait_ms:0})).state,'update_required');
+ const modern={...old,smart_zoom:true};
+ await call('/device/poll',modern);
+ const caps20=await tool('tv_capabilities');
+ assert.equal(caps20.protocol,20);assert.ok(caps20.actions.some(x=>x.action===step.action));
+ const q=await tool('tv_action',{steps:[step],wait_ms:0});assert.equal(q.state,'queued');
+ assert.equal((await call('/device/poll',old)).body.command,null);
+ const claimed=(await call('/device/poll',modern)).body.command;
+ assert.equal(claimed.id,q.id);assert.deepEqual(claimed.steps,[step]);
+});

@@ -1034,9 +1034,128 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         return {rgb:null,status:"no_color"};
     }
 
+    // Smart zoom: request-local geometry only, no content values, CSS edits,
+    // scrolling, synthetic interaction, extraction loop or extra renderer.
+    let zoomFitPlan=null;
+    const zoomFitSelector="form,[role='form'],main,[role='main'],article,[role='article']";
+    function zoomFitViewport(){
+        const v=window.visualViewport,d=document.documentElement,b=document.body;
+        if(!v||!d||!b)return null;
+        const p={x:v.pageLeft,y:v.pageTop,w:v.width,h:v.height,scale:v.scale,
+            layout_w:d.clientWidth,document_w:Math.max(d.scrollWidth,b.scrollWidth,d.clientWidth),
+            document_h:Math.max(d.scrollHeight,b.scrollHeight,d.clientHeight)};
+        if(!Object.values(p).every(Number.isFinite)||p.w<32||p.h<32||p.scale<=0||
+            p.document_w<p.w-2||p.document_h<p.h-2||p.layout_w<32||
+            p.x< -2||p.y< -2||p.x+p.w>p.document_w+2||p.y+p.h>p.document_h+2)return null;
+        return p;
+    }
+    function zoomFitKind(el){return el.matches("form,[role='form']")?"form":"main";}
+    function zoomFitRegion(root,viewport){
+        if(!geometry(root))return null;
+        // Native viewport scrolling cannot move fixed/sticky or independently
+        // scrollable panels. Decline rather than falsely claim a full fit.
+        for(let n=root,depth=0;n&&n!==document.documentElement&&depth++<40;n=composedParent(n)){
+            const style=getComputedStyle(n);
+            if(["fixed","sticky"].includes(style.position))return null;
+            if(n!==document.body&&((/auto|scroll|hidden|clip/.test(style.overflowX||"")&&n.scrollWidth>n.clientWidth+2)||
+                (/auto|scroll|hidden|clip/.test(style.overflowY||"")&&n.scrollHeight>n.clientHeight+2)))return null;
+        }
+        const sx=window.scrollX,sy=window.scrollY;
+        if(!Number.isFinite(sx)||!Number.isFinite(sy))return null;
+        let bounds=null,seen=0,start=performance.now();
+        function include(r){
+            if(!r||r.width<=0||r.height<=0||![r.left,r.top,r.right,r.bottom].every(Number.isFinite))return;
+            const left=r.left+sx,top=r.top+sy,right=r.right+sx,bottom=r.bottom+sy;
+            bounds=bounds?{left:Math.min(bounds.left,left),top:Math.min(bounds.top,top),right:Math.max(bounds.right,right),bottom:Math.max(bounds.bottom,bottom)}:{left,top,right,bottom};
+        }
+        const roots=[root];
+        // A form may have its title outside the form element. Include only its
+        // directly adjacent heading, never a whole full-width ancestor/card.
+        const heading=root.previousElementSibling;
+        if(zoomFitKind(root)==="form"&&heading?.matches("h1,h2,h3,h4,h5,h6,[role='heading']")&&geometry(heading))roots.unshift(heading);
+        let controls=0;
+        for(const el of roots){
+            // Text Range boxes are essential: block labels/headings often
+            // span the document's width while their visible words do not.
+            const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+            while(walker.nextNode()){
+                if(++seen>360||performance.now()-start>80)return null;
+                const node=walker.currentNode,owner=node.parentElement;
+                if(!owner||!node.nodeValue?.trim()||!geometry(owner)||closestComposed(owner,
+                    "script,style,noscript,template,textarea,input,select,option,[hidden],[aria-hidden='true'],[inert]"))continue;
+                const range=document.createRange();
+                range.selectNodeContents(node);
+                const rects=range.getClientRects();
+                if(rects.length>64)return null;
+                for(const rect of rects){if(++seen>360)return null;include(rect);}
+            }
+            for(const child of el.querySelectorAll("input:not([type='hidden']),textarea,select,button,[role='button'],img,svg,video,canvas")){
+                if(++seen>360||performance.now()-start>80)return null;
+                const rect=geometry(child);
+                if(!rect)continue;
+                if(child.matches("input,textarea,select,button,[role='button']"))controls++;
+                include(rect);
+            }
+        }
+        if(zoomFitKind(root)==="form"&&controls<2)return null;
+        if(!bounds||bounds.left< -2||bounds.top< -2||bounds.right>viewport.document_w+2||bounds.bottom>viewport.document_h+2)return null;
+        return [Math.max(0,bounds.left),Math.max(0,bounds.top),Math.min(viewport.document_w,bounds.right),Math.min(viewport.document_h,bounds.bottom)];
+    }
+    function zoomFitProbe(req){
+        const viewport=zoomFitViewport();
+        if(!viewport)return {error:"visual_viewport_unavailable"};
+        // Never zoom a region behind an active modal. Native pinch/scroll
+        // cannot safely reposition a fixed dialog or its independent scroll.
+        const modals=document.querySelectorAll("dialog[open],[aria-modal='true']");
+        if(modals.length>8)return {error:"zoom_region_ambiguous"};
+        const modal=Array.from(modals).filter(el=>geometry(el));
+        if(modal.length>1)return {error:"zoom_region_ambiguous"};
+        if(req.zoom_token!==undefined){
+            const p=zoomFitPlan;
+            if(!p||p.token!==req.zoom_token||p.until<performance.now()||!p.root.isConnected||modal.length&&!modal[0].contains(p.root))return {error:"zoom_region_changed"};
+            const rect=zoomFitRegion(p.root,viewport);
+            if(!rect)return {error:"zoom_region_changed"};
+            return {document_id:documentId,zoom_token:p.token,region_kind:p.kind,rect,viewport};
+        }
+        zoomFitPlan=null;
+        const target=req.zoom_target||"auto";
+        if(!["auto","form","main"].includes(target))return {error:"invalid_zoom_target"};
+        const active=document.activeElement;
+        const candidates=[],start=performance.now();
+        // Bound all candidate work. Do not choose from a truncated page.
+        const entries=document.querySelectorAll(zoomFitSelector);
+        if(entries.length>24)return {error:"zoom_region_ambiguous"};
+        for(const root of entries){
+            if(modal.length&&!modal[0].contains(root))continue;
+            if(performance.now()-start>130)return {error:"zoom_region_ambiguous"};
+            const kind=zoomFitKind(root);
+            if(target!=="auto"&&kind!==target)continue;
+            const rect=zoomFitRegion(root,viewport);
+            if(!rect)continue;
+            const [l,t,r,b]=rect,w=r-l,h=b-t;
+            if(w<48||h<32)continue;
+            const visible=Math.max(0,Math.min(r,viewport.x+viewport.w)-Math.max(l,viewport.x))*
+                Math.max(0,Math.min(b,viewport.y+viewport.h)-Math.max(t,viewport.y));
+            if(visible<=0)continue;
+            candidates.push({root,kind,rect,active:!!active&&root.contains(active),visible});
+        }
+        const forms=candidates.filter(x=>x.kind==="form");
+        const eligible=target==="auto"&&forms.length?forms:candidates;
+        // Nested main/article duplicates are not separate choices.
+        const unique=eligible.filter(x=>!eligible.some(y=>y!==x&&x.kind==="main"&&x.root.contains(y.root)));
+        const focused=unique.filter(x=>x.active);
+        if(focused.length>1||!focused.length&&unique.length>1)return {error:"zoom_region_ambiguous"};
+        const chosen=focused[0]||unique[0];
+        if(!chosen)return {error:"zoom_region_unavailable"};
+        const token=makeId();
+        zoomFitPlan={root:chosen.root,token,kind:chosen.kind,until:performance.now()+7000};
+        return {document_id:documentId,zoom_token:token,region_kind:chosen.kind,rect:chosen.rect,viewport};
+    }
+
     function act(req){
         if(req.expected_url!==location.href)return {error:"page_changed",error_stage:"document_url_mismatch",delivery:"not_dispatched"};
         if(req.expected_document_id!==undefined&&req.expected_document_id!==documentId)return {error:"page_changed",error_stage:"document_identity_mismatch",delivery:"not_dispatched"};
+        if(req.action==="zoom_fit_probe")return zoomFitProbe(req);
         if(req.action==="inspect"||req.action==="controls"||req.action==="state")return inspect(req);
         if(req.action==="read")return readPage(req);
         if(req.action==="copy_fragment")return copyFragment(req);
@@ -1068,6 +1187,6 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
     });
     const ready=()=>send(JSON.stringify({tvBridgeReady:true}));
     window.addEventListener("pageshow",ready);
-    window.addEventListener("pagehide",()=>{stopReading();snapshot=null;pendingObservation=null;loginPlan=null;keyPlan=null;keyBatch=null;picker=null;});
+    window.addEventListener("pagehide",()=>{stopReading();snapshot=null;pendingObservation=null;loginPlan=null;keyPlan=null;keyBatch=null;picker=null;zoomFitPlan=null;});
     ready();
 }

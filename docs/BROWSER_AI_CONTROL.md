@@ -123,3 +123,22 @@ On explicit `page.state {vault:"yes"}`, protected field labels and only metadata
 ### Visible native browser chrome (next build)
 
 Native UI commands no longer inherit the page-read gate that rejects covered pages. Ordinary settings and toolbar can remain visible for native read/apply/address operations; protected dialogs, profile checks and active fullscreen media still apply. Explicit address edits close overlapping ordinary panels/drawer, preserve visible address bar and do not launch navigation. Interface state identifies the tab drawer separately; explicit close-main handles it. The underlying web page may be covered by its thumbnail while chrome is displayed, so page clicks use the existing page-ready path. Source regression verified; Android build and Shield test pending.
+
+### Protocol 20: smart region fit (Chromium only)
+
+An explicit standalone `page.zoom_fit` with `expected_url` and optional
+`target: auto | form | main` performs one fit of the currently visible semantic
+region. Auto prefers a clear form; ambiguous forms/main regions, fixed or
+independently scrolling containers, unsupported engines and missing visual
+viewport reject rather than guessing. The fit unions actual text Range boxes
+(including adjacent heading, labels), visible controls and replaced content,
+not full-width block rectangles. Initial/follow-up geometry uses the live
+`visualViewport`, current document bounds and a short-lived same-node token.
+The device pinches/scrolls the existing Chromium WebView, then reports the
+observed visual zoom, viewport, region, center/scale limitations and whether
+the full region fits. It does not modify HTML/CSS, submit/fill, reload, change
+stored site zoom, or create another renderer. Manual `page.zoom` remains
+unchanged; its generated-page visual zoom observation now falls back to the
+actual viewport ratio because the isolated page has no TVBroZoom bridge.
+The protocol 20 capability is negotiated only by devices with the new
+`smart_zoom` flag. Android/Shield verification remains pending.

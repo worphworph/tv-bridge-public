@@ -335,7 +335,7 @@ wv = replace(wv, '    private var bridgeContextEpoch = 0L', '''    private var b
             if (expected != logical && expected != com.phlox.tvwebbrowser.activity.main.BridgeGeneratedPage.publicUrl(logical))
                 return org.json.JSONObject().put("error", "page_changed")
             if (request.optString("action") !in setOf("state", "ready", "inspect", "controls", "read", "locate",
-                    "click", "fill", "select", "check", "form", "copy_fragment", "probe_observation"))
+                    "click", "fill", "select", "check", "form", "copy_fragment", "probe_observation", "zoom_fit_probe"))
                 return org.json.JSONObject().put("error", "document_action_unavailable")
             if (bridgeDocumentPort == null) {
                 bridgeDocumentPort = com.phlox.tvwebbrowser.activity.main.BridgeWebViewDocument(view)
@@ -2203,4 +2203,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     browser_ai_media_overlay.apply(root, here)
     import browser_ai_site_overlay
     browser_ai_site_overlay.apply(root, here)
+    import smart_zoom_overlay
+    smart_zoom_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

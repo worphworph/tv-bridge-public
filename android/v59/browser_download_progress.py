@@ -41,9 +41,12 @@ def launcher(s):
                     if (folderUnavailable)''')
 
 def shell(s):
+    # Kotlin initializes properties in declaration order. Main.immediate can run
+    # the collector inside TvShell.init, before later properties are assigned.
+    s=once(s,'    private val activity = host.activity', '''    private val activity = host.activity
+    private val bridgeTermuxDownloadUi = BridgeTermuxDownloadUi(activity)''')
     s=once(s,'    private var bridgeTransferIndicator: BridgeTransferIndicator? = null','''    private var bridgeTransferIndicator: BridgeTransferIndicator? = null
 
-    private val bridgeTermuxDownloadUi = BridgeTermuxDownloadUi(activity)
     private fun bridgeDownloadPresentation(incoming: BridgeTransferProgress.Snapshot?,
         items: List<com.phlox.tvwebbrowser.browser.DownloadItem>, known: Set<Long>,
         external: BridgeTransferProgress.Snapshot?): BridgeTransferProgress.Snapshot? {
@@ -68,7 +71,7 @@ def shell(s):
     # Keep the existing lifecycle and tab identity rendering, using current shared display selection.
     assert s.count('bridgeRenderTransfer(BridgeTransferUi.progress.state.value)')==2
     s=s.replace('bridgeRenderTransfer(BridgeTransferUi.progress.state.value)','bridgeRenderTransfer(bridgeCurrentDownloadPresentation())')
-    return once(s,'        lifecycleScope.launch { BridgeTransferUi.progress.state.collect(::bridgeRenderTransfer) }','''        lifecycleScope.launch {
+    s=once(s,'        lifecycleScope.launch { BridgeTransferUi.progress.state.collect(::bridgeRenderTransfer) }','''        lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(BridgeTransferUi.progress.state, downloadsModel.downloads,
                 BridgeBrowserDownloadUi.known, bridgeTermuxDownloadUi.state) { incoming, items, known, external ->
                 BridgeBrowserDownloadUi.forgetTerminal(items.asSequence().filter {
@@ -78,6 +81,8 @@ def shell(s):
                 bridgeDownloadPresentation(incoming, items, known, external)
             }.collect(::bridgeRenderTransfer)
         }''')
+    assert s.index('private val bridgeTermuxDownloadUi =') < s.index('    init {') < s.index('BridgeBrowserDownloadUi.known, bridgeTermuxDownloadUi.state)')
+    return s
 
 def resources(s,pl):
     extra= '''

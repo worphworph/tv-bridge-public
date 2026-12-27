@@ -55,6 +55,11 @@ test('optional media and text actions keep backward compatibility',()=>{
  const m={action:'media.configure',args:{expected_url:'https://example.com',speed_percent:125,loop:true}};
  assert.deepEqual(validateSteps([m]),[m]);assert.equal(canClaimInMode({steps:[m]},'media'),true);
  assert.throws(()=>validateSteps([{...m,args:{...m.args,speed_percent:123}}]));
+ const tracks={action:'media.configure',args:{expected_url:'https://example.com',tracks_revision:'a'.repeat(32),quality_index:2,audio_index:1,subtitles_index:0}};
+ assert.deepEqual(validateSteps([tracks]),[tracks]);
+ assert.throws(()=>validateSteps([{...tracks,args:{expected_url:'https://example.com',quality_index:2}}]));
+ assert.throws(()=>validateSteps([{...tracks,args:{expected_url:'https://example.com',tracks_revision:'a'.repeat(32)}}]));
+
  const c={action:'page.copy',args:{expected_url:'https://example.com',text:'Example',select:true}};
  assert.deepEqual(validateSteps([c]),[c]);assert.equal(supportedStep(c,17),false);
 });
@@ -66,4 +71,12 @@ test('site panel groups exact settings and specific data types under one revisio
  assert.throws(()=>validateSteps([step({mode:'site_apply',expected_url:'https://example.com/',expected_revision:'a'.repeat(64),clear_cache:false})]));
  const receipt={results:[{action:'native.ui',state:'site_update_requested',confirmation_required:true}],remaining_steps:0,stop_reason:'finished'};
  assert.equal(validProtocol15Receipt(s,receipt),true);
+});
+
+test('group tabs by exact identity without touching legacy commands',()=>{
+ const t={action:'tabs.batch',args:{mode:'close',items:[{id:'1',tab_url:'https://example.com',index:0},{id:'2',tab_url:'https://example.org',index:1}]}};
+ assert.equal(supportedStep(t,17),false);assert.equal(supportedStep(t,18),true);
+ assert.deepEqual(validateSteps([t]),[t]);
+ assert.throws(()=>validateSteps([{...t,args:{...t.args,items:[t.args.items[0],t.args.items[0]]}}]));
+ assert.throws(()=>validateSteps([t,{action:'tabs.list',args:{}}]));
 });

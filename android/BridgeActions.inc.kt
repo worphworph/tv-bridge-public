@@ -595,7 +595,7 @@
                         "generated.info","generated.read","generated.replace","appearance.read","appearance.patch") ||
                         (localDocument && documentAction && !snippetForm) ||
                         (localDocument && action in setOf("bookmarks.list","bookmarks.add","bookmarks.folder",
-                            "bookmarks.update","bookmarks.delete","bookmarks.batch","bookmarks.open","history.list",
+                            "tabs.batch","bookmarks.update","bookmarks.delete","bookmarks.batch","bookmarks.open","history.list",
                             "history.open","history.delete","downloads.list","downloads.show"))) { "generated_page_isolated" }
                 }
                 if (a.has("document_handle")) {
@@ -1325,7 +1325,7 @@
                         val limit = a.optInt("limit", 10).coerceIn(1, 10)
                         val list = org.json.JSONArray()
                         controller.tabsStates.drop(offset).take(limit).forEachIndexed { index, tab ->
-                            list.put(page(tab).put("index", offset + index).put("selected", tab == controller.currentTab.value))
+                            list.put(page(tab).put("index", offset + index).put("selected", tab == controller.currentTab.value).put("pinned",tab.pinned))
                         }
                         out.put("items", list).put("total", controller.tabsStates.size)
                     }
@@ -1519,6 +1519,44 @@
                                 .put("verified", persisted && selectedUnchanged && lazy)
                                 .put("selected_unchanged", selectedUnchanged))
                         } else out.put("state", "navigation_requested")
+                    }
+                    "tabs.batch" -> {
+                        require(steps.length()==1 && BridgeConfig.read(this@MainActivity)?.browserAiControl==true)
+                        val mode=a.getString("mode")
+                        require(mode in setOf("close","pin","unpin","reorder"))
+                        val items=a.getJSONArray("items")
+                        require(items.length() in 1..25)
+                        val before=controller.tabsStates.toList()
+                        val plan=ArrayList<Pair<com.phlox.tvwebbrowser.model.BrowserTab,String>>()
+                        val ids=HashSet<Long>()
+                        for(n in 0 until items.length()) {
+                            val item=items.getJSONObject(n)
+                            val tab=before.getOrNull(item.getInt("index")) ?: error("tab_not_found")
+                            val url=item.getString("tab_url")
+                            require(tab.id!=0L && tab.id.toString()==item.getString("id") &&
+                                ids.add(tab.id) && !tab.incognito && BridgeGeneratedPage.publicUrl(tab.url)==url) { "tab_changed" }
+                            if(mode=="close")require(!tab.pinned) { "tab_pinned" }
+                            plan+=tab to url
+                        }
+                        val applied=org.json.JSONArray()
+                        out.put("applied",applied)
+                        if(mode=="reorder"){
+                            val ordered=plan.map{it.first}
+                            require(before.size==ordered.size && controller.commitTabMove(before,ordered)) { "tab_order_changed" }
+                            ordered.forEach { applied.put(it.id.toString()) }
+                        }else for((tab,url) in plan){
+                            if(tab !in controller.tabsStates || tab.incognito || BridgeGeneratedPage.publicUrl(tab.url)!=url ||
+                                mode=="close"&&tab.pinned){
+                                out.put("state","rejected").put("error","tab_changed");break
+                            }
+                            if(mode=="close")controller.closeTab(tab)
+                            else if(tab.pinned!=(mode=="pin"))controller.setTabPinned(tab,mode=="pin")
+                            if(if(mode=="close")tab in controller.tabsStates else tab.pinned!=(mode=="pin")){
+                                out.put("state","rejected").put("error","tab_write_unconfirmed");break
+                            }
+                            applied.put(tab.id.toString())
+                        }
+                        controller.awaitBridgeTabPersistence()
                     }
                     "tabs.select", "tabs.close" -> {
                         val tab = controller.tabsStates.getOrNull(a.getInt("index")) ?: error("tab_not_found")

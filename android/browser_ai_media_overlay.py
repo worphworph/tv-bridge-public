@@ -22,6 +22,18 @@ def apply(root,here):
         if (initial.error != null) return org.json.JSONObject().put("error","media_unavailable")
         val video = initial.video
         val target = args.optInt("position_seconds",0).toDouble()
+        fun trackOptions(state: com.phlox.tvwebbrowser.player.NativePlayer.State): Map<String,List<PlayerTracks.Option>> {
+            val parameters=active.trackSelection ?: return emptyMap()
+            return linkedMapOf("quality_index" to PlayerTracks.qualities(state.tracks,parameters,texts).take(24),
+                "audio_index" to PlayerTracks.audioTracks(state.tracks,parameters,texts).take(24),
+                "subtitles_index" to PlayerTracks.subtitles(state.tracks,parameters,texts).take(24))
+        }
+        fun revision(options: Map<String,List<PlayerTracks.Option>>): String {
+            val key=System.identityHashCode(active).toString()+":"+System.identityHashCode(video)+":"+options.entries.joinToString("|"){ (kind,choices) ->
+                kind+":"+choices.joinToString(";"){ it.choice.hashCode().toString() }
+            }
+            return java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(16).joinToString(""){"%02x".format(it.toInt() and 255)}
+        }
         fun current() = active.state.value?.takeIf { isOpen && player === active && it.video === video && it.error == null }
         when(action) {
             "media.status" -> Unit
@@ -38,6 +50,14 @@ def apply(root,here):
                     return org.json.JSONObject().put("error","invalid_speed")
                 if(args.has("loop") && (args.opt("loop") !is Boolean || initial.media.duration==null || initial.media.live))
                     return org.json.JSONObject().put("error","media_loop_unavailable")
+                val options=trackOptions(initial)
+                val types=mapOf("quality_index" to C.TRACK_TYPE_VIDEO,"audio_index" to C.TRACK_TYPE_AUDIO,"subtitles_index" to C.TRACK_TYPE_TEXT)
+                val requested=types.filterKeys{args.has(it)}
+                if(requested.isNotEmpty() && args.optString("tracks_revision")!=revision(options))
+                    return org.json.JSONObject().put("error","media_tracks_changed")
+                if(requested.keys.any { args.optInt(it,-1) !in (options[it]?.indices ?: IntRange.EMPTY) })
+                    return org.json.JSONObject().put("error","media_track_unavailable")
+                for((key,type) in requested)active.choose(type,requireNotNull(options[key])[args.getInt(key)].choice)
                 if(args.has("speed_percent"))active.setSpeed(rate/100f)
                 if(args.has("loop"))active.looping=args.getBoolean("loop")
             }
@@ -74,14 +94,21 @@ def apply(root,here):
             state
         }
         val state=observed ?: current() ?: return org.json.JSONObject().put("error","media_changed")
+        val options=trackOptions(state)
+        val tracks=org.json.JSONObject()
+        for((kind,choices) in options)tracks.put(kind,org.json.JSONArray().also { rows ->
+            choices.forEachIndexed { index,option -> rows.put(org.json.JSONObject().put("index",index)
+                .put("label",option.label.take(120)).put("selected",option.selected)) }
+        })
+        val selected=options.keys.filter{args.has(it)}.all{key -> options[key]?.getOrNull(args.getInt(key))?.selected==true}
         return org.json.JSONObject().put("media",org.json.JSONObject()
             .put("player","TV_BRO").put("playing",state.media.playing)
             .put("position_seconds",state.media.positionAt(SystemClock.elapsedRealtime()))
             .put("duration_seconds",state.media.duration ?: org.json.JSONObject.NULL)
             .put("live",state.media.live).put("fullscreen",true).put("muted",state.media.muted)
             .put("speed_percent",(active.speed*100).toInt()).put("loop",active.looping)
-            .put("pip_available",pictureInPictureAvailable))
-            .put("verified",observed!=null && (!args.has("speed_percent") || (active.speed*100).toInt()==args.getInt("speed_percent")) &&
+            .put("pip_available",pictureInPictureAvailable).put("tracks",tracks).put("tracks_revision",revision(options)))
+            .put("verified",observed!=null && selected && (!args.has("speed_percent") || (active.speed*100).toInt()==args.getInt("speed_percent")) &&
                 (!args.has("loop") || active.looping==args.getBoolean("loop")))
     }
 

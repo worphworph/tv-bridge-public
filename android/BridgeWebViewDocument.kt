@@ -10,6 +10,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+/** An isolated click reply may survive a hash-only navigation in the exact same document.
+ * No cross-origin, path, query, read, login or other action relaxation.
+ */
+internal fun bridgeDocumentReplyUrlMatches(action:String, expected:String, current:String?):Boolean =
+    current == expected || (action == "click" && current != null &&
+        expected.substringBefore('#') == current.substringBefore('#'))
+
 /** Only the engine-specific transport differs. Never expose a native bridge in the page world. */
 internal class BridgeWebViewDocument(private val view: WebView, private val privateDocument:Boolean=false) {
     companion object {
@@ -19,7 +26,7 @@ internal class BridgeWebViewDocument(private val view: WebView, private val priv
     private var port: JavaScriptReplyProxy? = null
     private var pending: Pending? = null
     private data class Pending(val id: String, val port: JavaScriptReplyProxy,
-        val url: String, val reply: CompletableDeferred<JSONObject>)
+        val url: String, val action:String, val reply: CompletableDeferred<JSONObject>)
     private var supported = false
     private var disposed = false
     private var listenerWorld: androidx.webkit.JavaScriptExecutionWorld? = null
@@ -54,7 +61,7 @@ internal class BridgeWebViewDocument(private val view: WebView, private val priv
                                     port = replyProxy
                                 } else {
                                     val p = pending
-                                    if (p != null && p.port == replyProxy && p.url == view.url &&
+                                    if (p != null && p.port == replyProxy && bridgeDocumentReplyUrlMatches(p.action,p.url,view.url) &&
                                         p.id == json.optString("tvBridgeReply")) {
                                         val result = json.optJSONObject("result")
                                         if (result != null && result.toString().toByteArray(Charsets.UTF_8).size <= 28000)
@@ -105,7 +112,7 @@ internal class BridgeWebViewDocument(private val view: WebView, private val priv
             return error("page_changed")
         val currentPort = port ?: return error("document_unavailable")
         if (pending != null) return error("document_busy")
-        val p = Pending(java.util.UUID.randomUUID().toString(), currentPort, url, CompletableDeferred())
+        val p = Pending(java.util.UUID.randomUUID().toString(), currentPort, url, action, CompletableDeferred())
         pending = p
         return try {
             request.put("request_id", p.id)

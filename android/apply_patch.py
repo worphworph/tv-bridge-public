@@ -328,7 +328,7 @@ wv = replace(wv, '    private var bridgeContextEpoch = 0L', '''    private var b
         // Its external identity remains the logical URL; only the engine knows the asset URL.
         if (isolatedGenerated) {
             val logical = tab.url
-            if (com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(activityContext)?.browserAiControl != true ||
+            if (com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(view.context)?.browserAiControl != true ||
                 !view.isCurrentGeneratedDocument(logical))
                 return org.json.JSONObject().put("error", "document_unavailable")
             val expected = request.optString("expected_url")

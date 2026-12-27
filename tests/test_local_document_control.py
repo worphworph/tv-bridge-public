@@ -5,6 +5,7 @@ class LocalDocumentControlTests(unittest.TestCase):
         patch=(ROOT/'apply_patch.py').read_text()
         actions=(ROOT/'BridgeActions.inc.kt').read_text()
         self.assertIn('!view.isCurrentGeneratedDocument(logical)',patch)
+        self.assertIn('BridgeConfig.read(view.context)?.browserAiControl != true',patch)
         self.assertIn('BridgeGeneratedPage.publicUrl(logical)',patch)
         self.assertIn('put("expected_url", physical)',patch)
         self.assertIn('bridgeDocumentPort?.request(translated)',patch)

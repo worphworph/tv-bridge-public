@@ -390,7 +390,10 @@ def shell(s):
         if (decision.closeDetails) { homeGeometryQueued=null;requestHomeLogicalFocus(session,7);return }
         val target=decision.target
         if (target.id==snapshot.selectedId) {homeGeometryBoundaries++;return}
-        if (snapshot.focusedId==snapshot.selectedId) session.engine.blurHomeLogicalTarget(session.url,snapshot.selectedId)
+        // A search field can retain native DOM focus after its provider menu closes.
+        snapshot.focusedId?.takeIf { it != target.id }?.let { focused ->
+            session.engine.blurHomeLogicalTarget(session.url,focused)
+        }
         homeGeometry=snapshot.choose(target.id)
         homeGeometryTargetId=target.id
         homeLogicalDetailsOpen=target.detailsOpen

@@ -59,6 +59,7 @@ class HomeHoverTests(unittest.TestCase):
         self.assertIn('event.repeatCount == 0',s)
         self.assertIn('homePolicyEpoch != epoch',s)
         self.assertIn('homeGeometry=snapshot.choose(target.id)',s)
+        self.assertIn('snapshot.focusedId?.takeIf { it != target.id }',s)
         self.assertIn('if (target.id==snapshot.selectedId) {homeGeometryBoundaries++;return}',s)
         self.assertIn('if (decision.closeDetails) { homeGeometryQueued=null;requestHomeLogicalFocus(session,7);return }',s)
         self.assertIn('if (homeGeometryProbeAction != 5 && !homeLogicalDetailsBackPending) {homeGeometryQueued=action',s)

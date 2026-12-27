@@ -142,3 +142,16 @@ unchanged; its generated-page visual zoom observation now falls back to the
 actual viewport ratio because the isolated page has no TVBroZoom bridge.
 The protocol 20 capability is negotiated only by devices with the new
 `smart_zoom` flag. Android/Shield verification remains pending.
+
+Protocol 21 adds an exact semantic zoom selection without arbitrary CSS selectors,
+coordinates or clicks. To interpret a described region (for example, the table
+on the right), first read `page.state`. Compare the returned layout node
+`kind`, `label`, `rect` and parent hierarchy; only select a unique match.
+Send standalone `page.zoom_fit` with `target:"region"`, the same
+`document_handle` and `snapshot_id`, and the selected layout node's `id`
+as `region_id`. For a returned actionable DOM element use `target:"element"`
+and `element_id` instead. If more than one node could match, ask for clarification.
+A replaced, moved, hidden, obscured, disconnected or expired selection is rejected.
+Do not substitute another element or replay an uncertain zoom. As in protocol 20,
+this is Chromium-only, and only verified full visibility is a completed effect.
+Clients pinned to protocol 20 retain auto/form/main.

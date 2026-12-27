@@ -563,3 +563,24 @@ test('protocol 20 smart fit capability requires the new device flag, old 19 cann
  const claimed=(await call('/device/poll',modern)).body.command;
  assert.equal(claimed.id,q.id);assert.deepEqual(claimed.steps,[step]);
 });
+
+test('protocol 21 semantic zoom is separately negotiated and V70 cannot claim an exact target',async()=>{
+ const {tool,call}=harness();
+ const old={protocol:15,publication_recovery:true,native_filters:true,native_ui:true,native_ui_state:true,smart_zoom:true};
+ const modern={...old,semantic_zoom:true};
+ const step={action:'page.zoom_fit',args:{target:'region',document_handle:'a'.repeat(32),snapshot_id:'b'.repeat(32),region_id:2}};
+ await call('/device/poll',old);
+ const cap20=await tool('tv_capabilities');
+ assert.equal(cap20.protocol,20);
+ assert.deepEqual(cap20.actions.find(x=>x.action===step.action).args.properties.target.enum,['auto','form','main']);
+ assert.equal((await tool('tv_action',{steps:[step],wait_ms:0})).state,'update_required');
+ await call('/device/poll',modern);
+ const cap21=await tool('tv_capabilities');
+ assert.equal(cap21.protocol,21);
+ assert.ok(cap21.actions.find(x=>x.action===step.action).args.properties.target.enum.includes('region'));
+ const q=await tool('tv_action',{steps:[step],wait_ms:0});
+ assert.equal(q.state,'queued');
+ assert.equal((await call('/device/poll',old)).body.command,null);
+ const claimed=(await call('/device/poll',modern)).body.command;
+ assert.equal(claimed.id,q.id);assert.deepEqual(claimed.steps,[step]);
+});

@@ -13,7 +13,7 @@ def apply(root,here):
     engine=pkg/'webengine/webview/WebViewWebEngine.kt'
     engine.write_text(once(engine.read_text(),
         '    override suspend fun bridgeDocument(request: org.json.JSONObject): org.json.JSONObject {',
-        '''    internal suspend fun bridgeZoomFit(expectedUrl:String,target:String,stillAllowed:()->Boolean):org.json.JSONObject {
+        '''    internal suspend fun bridgeZoomFit(expectedUrl:String,target:String,selection:org.json.JSONObject?,stillAllowed:()->Boolean):org.json.JSONObject {
         val view=webView ?: return org.json.JSONObject().put("state","rejected").put("error","document_unavailable")
         val epoch=bridgeContextEpoch
         val logical=tab.url
@@ -25,7 +25,7 @@ def apply(root,here):
             view.url==physical && tab.url==logical && tab.selected && !tab.incognito && !tab.loading &&
             bridgeContextEpoch==epoch && androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(
                 androidx.core.view.WindowInsetsCompat.Type.ime()) != true
-        return com.phlox.tvwebbrowser.activity.main.BridgeSmartZoom.fit(view,expectedUrl,target,::valid,::bridgeDocument)
+        return com.phlox.tvwebbrowser.activity.main.BridgeSmartZoom.fit(view,expectedUrl,target,selection,::valid,::bridgeDocument)
     }
 
     override suspend fun bridgeDocument(request: org.json.JSONObject): org.json.JSONObject {'''))

@@ -17,7 +17,7 @@ internal object BridgeSmartZoom {
         val token=json.optString("zoom_token")
         if(!id.matches(Regex("[a-f0-9]{32}"))||!token.matches(Regex("[a-f0-9]{32}")))return null
         val kind=json.optString("region_kind")
-        if(kind !in setOf("form","main"))return null
+        if(kind !in setOf("form","main","region","element"))return null
         val r=json.optJSONArray("rect")?:return null
         if(r.length()!=4)return null
         val rect=BridgeSmartZoomPolicy.Rect(r.optDouble(0),r.optDouble(1),r.optDouble(2),r.optDouble(3))
@@ -29,19 +29,21 @@ internal object BridgeSmartZoom {
     }
     private fun allowedError(reply:JSONObject)=reply.optString("error").takeIf { it in setOf(
         "visual_viewport_unavailable","zoom_region_changed","zoom_region_ambiguous","zoom_region_unavailable",
-        "invalid_zoom_target","page_changed","document_unavailable","document_reload_required","unsupported_engine",
+        "invalid_zoom_target","snapshot_expired","element_not_found","page_changed","document_unavailable","document_reload_required","unsupported_engine",
         "document_busy","document_timeout","document_dispatch_failed") } ?: "zoom_geometry_unavailable"
 
-    suspend fun fit(view:WebView,expectedUrl:String,target:String,valid:()->Boolean,
+    suspend fun fit(view:WebView,expectedUrl:String,target:String,selection:JSONObject?,valid:()->Boolean,
         request:suspend (JSONObject)->JSONObject):JSONObject {
         var mutated=false
         fun fail(reason:String):JSONObject=JSONObject().put("state",if(mutated) "zoom_requested" else "rejected")
             .put("error",reason).put("observation",JSONObject().put("verified",false))
         try {
-            if(!valid()||target !in setOf("auto","form","main"))return fail("zoom_region_unavailable")
+            if(!valid()||target !in setOf("auto","form","main","region","element"))return fail("zoom_region_unavailable")
             fun position()=listOf(view.scrollX,view.scrollY,view.width,view.height)
             val initialPosition=position()
-            val firstReply=request(JSONObject().put("expected_url",expectedUrl).put("action","zoom_fit_probe").put("zoom_target",target))
+            val initial=JSONObject().put("expected_url",expectedUrl).put("action","zoom_fit_probe").put("zoom_target",target)
+            if(selection!=null)selection.keys().forEach { key->initial.put(key,selection.get(key)) }
+            val firstReply=request(initial)
             if(!valid()||position()!=initialPosition)return fail("page_changed")
             val first=read(firstReply)?:return fail(allowedError(firstReply))
             val factor=BridgeSmartZoomPolicy.factor(first.rect,first.viewport)?:return fail("zoom_region_too_large_or_small")

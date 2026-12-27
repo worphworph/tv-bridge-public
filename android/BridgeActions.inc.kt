@@ -449,6 +449,7 @@
                 if(rawId !is Int||rawId !in 1..(if(target=="region")48 else 24))return reject("invalid_args")
                 result.put("snapshot_id",args.optString("snapshot_id")).put(field,rawId)
             }
+            result
         }else{
             if(target !in setOf("auto","form","main")||args.keys().asSequence().any { it !in setOf("expected_url","target") }||!args.has("expected_url"))return reject("invalid_args")
             null

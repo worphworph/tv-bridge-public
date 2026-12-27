@@ -29,6 +29,9 @@ class NativeUiWorkflowSourceTests(unittest.TestCase):
         self.assertIn('put("kind","settled_context")',source)
         self.assertIn('put("native_ui_workflow", cfg.browserAiControl)',(ROOT/'BridgeSession.kt').read_text())
         self.assertIn('shell.bridgeAiNativeScenario(args,deadline)',(ROOT/'BridgeActions.inc.kt').read_text())
+    def test_smart_zoom_selection_returns_json_after_optional_fields(self):
+        source=(ROOT/'BridgeActions.inc.kt').read_text()
+        self.assertIn('result.put("snapshot_id",args.optString("snapshot_id")).put(field,rawId)\n            }\n            result\n        }else{',source)
     def test_policy_has_exact_draft_and_no_hidden_substitution(self):
         source=(ROOT/'BridgeNativeAddressPolicy.kt').read_text()
         self.assertIn('before!=expected',source)

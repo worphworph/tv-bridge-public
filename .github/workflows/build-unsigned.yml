@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     # Intentionally do not consume private-runner minutes during review.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || (github.repository == 'worphworph/tv-bridge-public' && github.event.head_commit.message == 'Build approved TV Bridge V65'))
+    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || (github.repository == 'worphworph/tv-bridge-public' && github.event.head_commit.message == 'Build approved TV Bridge V66'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -162,7 +162,7 @@ jobs:
             echo "Refusing to publish a signed artifact"; exit 1
           fi
           "$aapt" dump badging candidate/TV-Bridge-unsigned-arm64.apk > candidate/APK_BADGING.txt
-          grep -F "package: name='org.tvbridge.browser.gecko.dev' versionCode='140'" candidate/APK_BADGING.txt
+          grep -F "package: name='org.tvbridge.browser.gecko.dev' versionCode='141'" candidate/APK_BADGING.txt
           python3 - <<'PY'
           import pathlib, zipfile, xml.etree.ElementTree as ET
           apk=pathlib.Path('candidate/TV-Bridge-unsigned-arm64.apk')

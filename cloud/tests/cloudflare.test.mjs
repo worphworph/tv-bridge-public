@@ -567,7 +567,8 @@ test('protocol 20 smart fit capability requires the new device flag, old 19 cann
 test('protocol 21 semantic zoom is separately negotiated and V70 cannot claim an exact target',async()=>{
  const {tool,call}=harness();
  const old={protocol:15,publication_recovery:true,native_filters:true,native_ui:true,native_ui_state:true,smart_zoom:true};
- const modern={...old,semantic_zoom:true};
+ const modern={...old,semantic_zoom:true,native_ui_workflow:true};
+ for(const flag of ['semantic_zoom','native_ui_workflow']){await call('/device/poll',{...modern,[flag]:false});assert.equal((await tool('tv_capabilities')).protocol,20);}
  const step={action:'page.zoom_fit',args:{target:'region',document_handle:'a'.repeat(32),snapshot_id:'b'.repeat(32),region_id:2}};
  await call('/device/poll',old);
  const cap20=await tool('tv_capabilities');

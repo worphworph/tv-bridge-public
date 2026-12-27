@@ -38,4 +38,15 @@ class BridgeBrowserDownloadPresentationTest {
         BridgeBrowserDownloadUi.forgetTerminal(sequenceOf(991L))
         assertFalse(991L in BridgeBrowserDownloadUi.known.value)
     }
+    @Test fun termuxIsThirdSeparateSourceNotReplacementForOrdinaryDownloads() {
+        val external=BridgeTransferProgress.Snapshot("termux:test","external.apk",100,20,
+            BridgeTransferProgress.Stage.DOWNLOADING)
+        assertEquals(external,BridgeBrowserDownloadPresentation.select(null,emptyList(),external))
+        val browser=BridgeBrowserDownloadPresentation.select(null,listOf(a),external)!!
+        assertEquals("one.zip",browser.name)
+        assertEquals(1,browser.additional)
+        val incoming=BridgeTransferProgress().apply { begin("receive","first.apk",100) }
+        assertEquals(2,BridgeBrowserDownloadPresentation.select(incoming.state.value,listOf(a),external)!!.additional)
+        assertNull(BridgeBrowserDownloadPresentation.select(null,emptyList(),null))
+    }
 }

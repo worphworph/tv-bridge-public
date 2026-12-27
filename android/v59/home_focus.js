@@ -31,7 +31,10 @@
      try{collect(document.styleSheets[i].cssRules,[]);}catch(_){}
     }
     var style=document.createElement('style');
-    style.textContent=rules.join('\n')||':where([data-tvbridge-home-selected]){outline:2px solid currentColor;outline-offset:-2px}';
+    // Author hover rules may only target a wrapper; a selected editable input must
+    // always have an explicit visual mark even if other hover rules exist.
+    var fallback='input[data-tvbridge-home-selected]:not([type=radio]):not([type=checkbox]),textarea[data-tvbridge-home-selected]{outline:2px solid currentColor!important;outline-offset:-2px!important}';
+    style.textContent=(rules.join('\n')||':where([data-tvbridge-home-selected]){outline:2px solid currentColor;outline-offset:-2px}')+'\n'+fallback;
     (document.head||document.documentElement).appendChild(style);s.paintStyle=style;
    }
    node.setAttribute('data-tvbridge-home-selected','');s.painted=node;

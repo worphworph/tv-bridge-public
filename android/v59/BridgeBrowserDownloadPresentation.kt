@@ -22,11 +22,12 @@ internal object BridgeBrowserDownloadUi {
 /** One real transfer at a time in the existing panel; never invent aggregate progress. */
 internal object BridgeBrowserDownloadPresentation {
     data class Row(val id: Long, val time: Long, val filename: String, val total: Long, val written: Long)
-    fun select(incoming: BridgeTransferProgress.Snapshot?, rows: List<Row>): BridgeTransferProgress.Snapshot? {
-        if (incoming != null) return incoming.copy(additional = rows.size)
-        val primary = rows.minWithOrNull(compareBy<Row> { it.time }.thenBy { it.id }) ?: return null
+    fun select(incoming: BridgeTransferProgress.Snapshot?, rows: List<Row>, external: BridgeTransferProgress.Snapshot? = null): BridgeTransferProgress.Snapshot? {
+        val extra = if (external == null) 0 else 1
+        if (incoming != null) return incoming.copy(additional = rows.size + extra)
+        val primary = rows.minWithOrNull(compareBy<Row> { it.time }.thenBy { it.id }) ?: return external
         return BridgeTransferProgress.Snapshot("download:${primary.id}", primary.filename,
             primary.total.coerceAtLeast(0L), primary.written.coerceAtLeast(0L),
-            BridgeTransferProgress.Stage.DOWNLOADING, additional = rows.size - 1)
+            BridgeTransferProgress.Stage.DOWNLOADING, additional = rows.size - 1 + extra)
     }
 }

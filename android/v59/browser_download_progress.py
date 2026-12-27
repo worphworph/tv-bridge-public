@@ -43,28 +43,39 @@ def launcher(s):
 def shell(s):
     s=once(s,'    private var bridgeTransferIndicator: BridgeTransferIndicator? = null','''    private var bridgeTransferIndicator: BridgeTransferIndicator? = null
 
+    private val bridgeTermuxDownloadUi = BridgeTermuxDownloadUi(activity)
     private fun bridgeDownloadPresentation(incoming: BridgeTransferProgress.Snapshot?,
-        items: List<com.phlox.tvwebbrowser.browser.DownloadItem>, known: Set<Long>): BridgeTransferProgress.Snapshot? {
+        items: List<com.phlox.tvwebbrowser.browser.DownloadItem>, known: Set<Long>,
+        external: BridgeTransferProgress.Snapshot?): BridgeTransferProgress.Snapshot? {
         val rows = items.asSequence().filter { it.status == com.phlox.tvwebbrowser.model.Download.Status.IN_PROGRESS &&
             !it.kids && (it.id in known || it.referer != null) }.map {
             BridgeBrowserDownloadPresentation.Row(it.id, it.time, it.filename, it.size, it.bytesReceived)
         }.toList()
-        return BridgeBrowserDownloadPresentation.select(incoming, rows)
+        return BridgeBrowserDownloadPresentation.select(incoming, rows, external)
     }
 
     private fun bridgeCurrentDownloadPresentation(): BridgeTransferProgress.Snapshot? = bridgeDownloadPresentation(
-        BridgeTransferUi.progress.state.value, downloadsModel.downloads.value, BridgeBrowserDownloadUi.known.value)''')
+        BridgeTransferUi.progress.state.value, downloadsModel.downloads.value, BridgeBrowserDownloadUi.known.value, bridgeTermuxDownloadUi.state.value)''')
+    s=once(s,'            override fun onPause(owner: LifecycleOwner) {\n                bridgeRenderTransfer(null)', '''            override fun onPause(owner: LifecycleOwner) {
+                bridgeTermuxDownloadUi.stop()
+                bridgeRenderTransfer(null)''')
+    s=once(s,'            override fun onResume(owner: LifecycleOwner) {\n                bridgeRenderTransfer(BridgeTransferUi.progress.state.value)', '''            override fun onResume(owner: LifecycleOwner) {
+                bridgeTermuxDownloadUi.start()
+                bridgeRenderTransfer(BridgeTransferUi.progress.state.value)''')
+    s=once(s,'            override fun onDestroy(owner: LifecycleOwner) {\n                bridgeRenderTransfer(null)', '''            override fun onDestroy(owner: LifecycleOwner) {
+                bridgeTermuxDownloadUi.stop()
+                bridgeRenderTransfer(null)''')
     # Keep the existing lifecycle and tab identity rendering, using current shared display selection.
     assert s.count('bridgeRenderTransfer(BridgeTransferUi.progress.state.value)')==2
     s=s.replace('bridgeRenderTransfer(BridgeTransferUi.progress.state.value)','bridgeRenderTransfer(bridgeCurrentDownloadPresentation())')
     return once(s,'        lifecycleScope.launch { BridgeTransferUi.progress.state.collect(::bridgeRenderTransfer) }','''        lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(BridgeTransferUi.progress.state, downloadsModel.downloads,
-                BridgeBrowserDownloadUi.known) { incoming, items, known ->
+                BridgeBrowserDownloadUi.known, bridgeTermuxDownloadUi.state) { incoming, items, known, external ->
                 BridgeBrowserDownloadUi.forgetTerminal(items.asSequence().filter {
                     it.status != com.phlox.tvwebbrowser.model.Download.Status.IN_PROGRESS &&
                     it.status != com.phlox.tvwebbrowser.model.Download.Status.PAUSED
                 }.map { it.id })
-                bridgeDownloadPresentation(incoming, items, known)
+                bridgeDownloadPresentation(incoming, items, known, external)
             }.collect(::bridgeRenderTransfer)
         }''')
 
@@ -88,5 +99,7 @@ def apply(root,here=None):
     for locale,pl in [('values',False),('values-pl',True)]:
         p=root/'app/src/main/res'/locale/'bridge_transfer_progress.xml';p.write_text(resources(p.read_text(),pl))
     (src/'BridgeBrowserDownloadPresentation.kt').write_text((here/'BridgeBrowserDownloadPresentation.kt').read_text())
+    (src/'BridgeTermuxDownloadUi.kt').write_text((here/'BridgeTermuxDownloadUi.kt').read_text())
     test=root/'app/src/test/java/com/phlox/tvwebbrowser/activity/main/BridgeBrowserDownloadPresentationTest.kt'
     test.write_text((here/'BridgeBrowserDownloadPresentationTest.kt').read_text())
+    (test.parent/'BridgeTermuxProgressPolicyTest.kt').write_text((here/'BridgeTermuxProgressPolicyTest.kt').read_text())

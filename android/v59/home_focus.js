@@ -1,13 +1,16 @@
 (function(action,chosen) {
  try {
+  function ownedSearch(){
+   var form=document.getElementById&&document.getElementById('search');
+   var query=form&&form.tagName==='FORM'&&form.querySelector('#query');
+   var chooser=form&&query&&query.tagName==='INPUT'&&form.querySelector('summary.engine-compact');
+   return chooser&&form.contains(query)&&form.contains(chooser)?{form:form,query:query,chooser:chooser}:null;
+  }
   // Explicit native IME exit: release the exact authored search input's caret
   // before measuring the restored page. Never blur arbitrary page controls.
   if(action===11){
-   var editedForm=document.getElementById&&document.getElementById('search');
-   var editedQuery=editedForm&&editedForm.tagName==='FORM'&&editedForm.querySelector('#query');
-   var editedChooser=editedForm&&editedQuery&&editedQuery.tagName==='INPUT'&&editedForm.querySelector('summary.engine-compact');
-   if(editedChooser&&editedForm.contains(editedQuery)&&editedForm.contains(editedChooser)&&
-      document.activeElement===editedQuery&&typeof editedQuery.blur==='function')editedQuery.blur();
+   var edited=ownedSearch();
+   if(edited&&document.activeElement===edited.query&&typeof edited.query.blur==='function')edited.query.blur();
   }
   var vv=window.visualViewport;if(vv&&Math.abs(vv.scale-1)>0.02)return null;
   var w=vv?vv.width:window.innerWidth,h=vv?vv.height:window.innerHeight,ox=vv?vv.offsetLeft:0,oy=vv?vv.offsetTop:0;
@@ -20,19 +23,18 @@
    // The authored search pill has separate input and chooser focus states.
    // Keep geometry/OK bound to the actual interactive node, but paint the
    // enclosing rounded form for the query, never the input's square outline.
-   var form=document.getElementById&&document.getElementById('search');
-   var query=form&&form.tagName==='FORM'&&form.querySelector('#query');
-   var chooser=form&&query&&query.tagName==='INPUT'&&form.querySelector('summary.engine-compact');
-   var pill=chooser&&form.contains(query)&&form.contains(chooser)?form:null;
+   var owned=ownedSearch(),pill=owned&&owned.form,query=owned&&owned.query,chooser=owned&&owned.chooser;
    var visual=node===query&&pill?pill:node;
    if(s.painted&&s.painted!==visual)s.painted.removeAttribute('data-tvbridge-home-selected');
    s.painted=null;
    if(s.searchPill&&s.searchPill!==pill)s.searchPill.removeAttribute('data-tvbridge-home-search-mode');
    s.searchPill=null;
    if(!node||node.isConnected===false){
+    s.selected=null;
     if(pill)pill.removeAttribute('data-tvbridge-home-search-mode');
     return;
    }
+   s.selected=node;
    if(pill){
     var mode=node===query?'field':node===chooser?'chooser':pill.contains(node)?'menu':'outside';
     // A real provider click focuses summary via the page's own handler.
@@ -42,7 +44,7 @@
     if(active&&pill.contains(active)&&active!==pill&&active!==node&&!node.contains(active)&&typeof active.blur==='function')active.blur();
     pill.setAttribute('data-tvbridge-home-search-mode',mode);s.searchPill=pill;
    }
-   if(!s.paintStyle){
+   if(!s.paintStyle||s.paintStyle.isConnected===false){
     var rules=[],count=0,tileTransform='',tileTransition='';
     // Only copy the authored tile's motion, not its layout, colours or border.
     // Keep comma-separated CSS timing functions intact.
@@ -89,7 +91,7 @@
      '#search[data-tvbridge-home-search-mode="field"]{outline-color:var(--tvbridge-focus,currentColor)!important}',
      '#search[data-tvbridge-home-search-mode]:not([data-tvbridge-home-search-mode="field"]){outline-color:transparent!important}',
      '#search[data-tvbridge-home-search-mode]:not([data-tvbridge-home-search-mode="chooser"]) .engine-compact{outline-color:transparent!important;background:transparent!important}',
-     '#search[data-tvbridge-home-search-mode="chooser"] .engine-compact[data-tvbridge-home-selected]{outline-color:var(--tvbridge-focus,currentColor)!important}',
+     '#search[data-tvbridge-home-search-mode="chooser"] .engine-compact[data-tvbridge-home-selected]{outline:2px solid var(--tvbridge-focus,currentColor)!important;outline-offset:-2px!important}',
      '#search[data-tvbridge-home-search-mode] #query{outline:none!important;box-shadow:none!important}'
     ].join('\n');
     var motionRules=tileTransform&&tileTransition?
@@ -105,7 +107,12 @@
   function marked(e){var c=e&&e.tagName==='LABEL'?e.control:e;return c&&c.tagName==='INPUT'&&
    (c.type||'').toLowerCase()==='radio'&&!c.disabled&&c.getAttribute('data-tvbridge-pref')==='search-engine'?c:null;}
   function token(c){return c&&/^[A-Za-z0-9_-]{1,32}$/.test(c.value||'')?c.value:null;}
+  var owned=ownedSearch();
   function measure(e){
+   // The authored pill is two TV focus areas. Its provider link is an actual
+   // mouse/touch target, but not a separate D-pad stop at arbitrary widths.
+   if(owned&&e&&e.tagName==='A'&&owned.form.contains(e)&&
+      e.classList&&e.classList.contains('search-go'))return null;
    if(!e||!e.isConnected && e.isConnected!==undefined)return null;
    var type=(e.type||'').toLowerCase(),c=e.tagName==='LABEL'?e.control:null;
    var label=c&&!c.disabled&&/^(radio|checkbox)$/i.test(c.type||'')&&!!e.closest('details[open]');
@@ -121,7 +128,8 @@
     (/^(q|query|search|search_query|searchquery)$/i.test(e.name||'')||/^(search|search[-_]?input|search[-_]?box|search[-_]?field|query)$/i.test(e.id||''))&&
     (!!e.closest('form[role="search"],[role="search"]')||/search|szukaj|wyszukaj/i.test((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('placeholder')||''))));
    var details=e.closest('details');
-   return {id:id(e),l:l-ox,t:t-oy,r:r-ox,b:d-oy,edit:edit,search:search,
+   var part=owned?(e===owned.query?1:e===owned.chooser?2:0):0;
+   return {id:id(e),part:part,l:l-ox,t:t-oy,r:r-ox,b:d-oy,edit:edit,search:search,
     link:(e.tagName==='A'&&e.hasAttribute('href'))||e.getAttribute('role')==='link',
     details:id(details),detailsOpen:!!(details&&details.open),summary:e.tagName==='SUMMARY'};
   }

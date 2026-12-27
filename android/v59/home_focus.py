@@ -154,7 +154,7 @@ def engine(s):
                 return com.phlox.tvwebbrowser.activity.main.BridgeHomeGeometry.Target(id,
                     (l*w/vw).toFloat(),(t*h/vh).toFloat(),(r*w/vw).toFloat(),(b*h/vh).toFloat(),
                     it.optBoolean("search"),it.optBoolean("edit"),it.optBoolean("link"),group,
-                    it.optBoolean("detailsOpen"),it.optBoolean("summary"))
+                    it.optBoolean("detailsOpen"),it.optBoolean("summary"),it.optInt("part",0).takeIf { n -> n in 0..2 } ?: return null)
             }
             val target=parse(obj.optJSONObject("target")) ?: run {callback(null);return@evaluateJavascript}
             val items=obj.optJSONArray("items")

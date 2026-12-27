@@ -40,8 +40,8 @@ class CursorLifecycleTests(unittest.TestCase):
         self.assertIn('if(homeImeRestoreOwner===session){\n                        homeGeometryTargetId=0\n                        bridgeHomeCursorGate.rearmActiveHome()',source)
         self.assertIn('val restoreProbe = action == 0 || action == 11',source)
         js=(Path(__file__).resolve().parents[1]/'android/v59/home_focus.js').read_text()
-        self.assertIn('document.activeElement===editedQuery',js)
-        self.assertIn('editedQuery.blur()',js)
+        self.assertIn('document.activeElement===edited.query',js)
+        self.assertIn('edited.query.blur()',js)
 
     def test_cover_resets_only_entering_hidden_and_preserves_motion(self):
         src='''    fun cancelActiveGestures() {

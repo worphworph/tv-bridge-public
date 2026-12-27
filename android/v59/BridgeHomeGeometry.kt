@@ -5,7 +5,7 @@ import kotlin.math.abs
 /** Only geometry and ephemeral integers of the current owned document; no text/URLs. */
 internal object BridgeHomeGeometry {
     data class Target(val id: Int, val left: Float, val top: Float, val right: Float, val bottom: Float,
-        val search: Boolean, val editable: Boolean, val link: Boolean, val details: Int, val detailsOpen: Boolean, val summary:Boolean=false) {
+        val search: Boolean, val editable: Boolean, val link: Boolean, val details: Int, val detailsOpen: Boolean, val summary:Boolean=false, val searchPart:Int=0) {
         val x get() = (left + right) / 2
         val y get() = (top + bottom) / 2
         fun nearby(other: Target, tolerance: Float): Boolean = id == other.id &&
@@ -28,6 +28,12 @@ internal object BridgeHomeGeometry {
                 val next=index+if(action==3)-1 else 1
                 return if(index>=0&&next in options.indices)Decision(options[next]) else Decision(cur,true)
             }
+            // Exact recognized authored Home pair: semantic adjacency, not
+            // subpixel geometry or an intervening provider icon.
+            if(cur.searchPart==1&&action==1)
+                return Decision(targets.singleOrNull { it.searchPart==2 } ?: cur)
+            if(cur.searchPart==2&&action==2)
+                return Decision(targets.singleOrNull { it.searchPart==1 } ?: cur)
             if(action==4&&cur.search){
                 val below=targets.filter { !it.editable && it.top>=cur.bottom-4 && it.id!=cur.id }
                 val links=below.filter { it.link }

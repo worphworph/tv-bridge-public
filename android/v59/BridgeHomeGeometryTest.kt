@@ -36,6 +36,26 @@ class BridgeHomeGeometryTest {
             for (i in lower.indices)assertEquals(top[i].id,s.choose(lower[i].id).direction(3)!!.target.id)
         }
     }
+    @Test fun exactOwnedSearchPairSurvivesImeRemeasureAndRepeatedTileNavigation() {
+        val chooser=BridgeHomeGeometry.Target(1,136f,111f,179f,150f,false,false,false,3,false,true,2)
+        val icon=BridgeHomeGeometry.Target(2,189f,115f,207.25f,146f,false,false,true,0,false)
+        val query=BridgeHomeGeometry.Target(3,217f,119f,813f,141f,true,true,false,0,false,false,1)
+        val tile1=BridgeHomeGeometry.Target(4,115f,202f,351f,305f,false,false,true,0,false)
+        val tile2=tile1.copy(id=5,left=362f,right=598f)
+        // Even a legacy/unexpected extra same-row link cannot steal adjacency.
+        repeat(3) { i ->
+            val targets=listOf(chooser,icon.copy(right=206.75f+i*.5f),query,tile1,tile2)
+            var state=BridgeHomeGeometry.Snapshot(targets,query.id,null)
+            fun step(action:Int,expected:Int){
+                val decision=state.direction(action)!!
+                assertEquals(expected,decision.target.id)
+                state=state.choose(decision.target.id)
+            }
+            step(1,chooser.id);step(2,query.id);step(4,tile1.id)
+            step(2,tile2.id);step(3,query.id);step(1,chooser.id)
+            step(2,query.id)
+        }
+    }
     @Test fun horizontalTileMovementStaysInTheRow() {
         val search=item(1,140f,0f,true,link=false)
         val engine=item(2,0f,50f,group=9,open=true,link=false).copy(summary=true)

@@ -184,4 +184,41 @@ assert.match(styles[0].textContent,/#search\[data-tvbridge-home-search-mode="fie
 assert.match(styles[0].textContent,/@media\(prefers-reduced-motion:reduce\)\{#search\{transition:none\}\}/);
 paint(0);
 
+// Actual Shield page.state showed the provider shortcut between chooser
+// [136,111,43,39] and input [217,119,596,22]. The old width threshold
+// let it appear/disappear after the IME; it was then misclassified as a tile.
+const go=el('A',[189,115,206.75,146],{
+ classList:{contains(name){return name==='search-go';}},
+ setAttribute(k,v){this.attrs={...this.attrs,[k]:v};},
+ removeAttribute(k){if(this.attrs)delete this.attrs[k];}
+});
+const originalContains=pill.contains;
+pill.contains=function(node){return node===go||originalContains.call(this,node);};
+elements.push(go);
+summary.box={left:136,top:111,right:179,bottom:150};
+search.box={left:217,top:119,right:813,bottom:141};
+left.box={left:115,top:202,right:351,bottom:305};
+right.box={left:362,top:202,right:598,bottom:305};
+for(let cycle=0;cycle<3;cycle++){
+ // Cold Home, selection, open actual caret, clear visual, resize, dismiss.
+ snap=run(0);paint(snap.target.id);
+ assert.equal(snap.target.part,1);assert.equal(pill.attrs[mode],'field');
+ assert.equal(snap.items.filter(x=>x.part===2).length,1);
+ assert.equal(snap.items.some(x=>x.link&&x.l===189),false);
+ run(5,searchId);paint(0);document.activeElement=search;
+ window.innerHeight=330;go.box.right=207.25;
+ window.innerHeight=540;snap=run(11);
+ assert.equal(snap.target.id,searchId);assert.equal(snap.target.part,1);
+ assert.equal(snap.items.some(x=>x.link&&x.l===189),false);
+ paint(sid);assert.equal(pill.attrs[mode],'chooser');assert.equal(summary.attrs[selection],'');
+ assert.match(styles[0].textContent,/engine-compact\[data-tvbridge-home-selected\]\{outline:2px solid var\(--tvbridge-focus,currentColor\)!important;outline-offset:-2px!important\}/);
+ paint(searchId);assert.equal(pill.attrs[mode],'field');
+ paint(lid);assert.equal(pill.attrs[mode],'outside');assert.equal(summary.attrs[selection],undefined);
+ // The exact tile selection must also be the current JS selection.
+ snap=run(8);assert.equal(snap.target.id,lid);
+ paint(searchId);assert.equal(pill.attrs[mode],'field');
+ paint(sid);assert.equal(pill.attrs[mode],'chooser');
+ paint(0);go.box.right=206.75;
+}
+assert.equal(styles.length,1);
 console.log('snapshot and live target, no full OK scan, checked preference delayed, restore ack, details Back, resize and blur passed');

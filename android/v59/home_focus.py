@@ -83,7 +83,7 @@ def engine(s):
         // One private fixed cleanup on actual detach, not on every key or frame.
         if (isolatedGenerated) webView?.let { view ->
             if (view.isCurrentGeneratedDocument(tab.url))
-                view.evaluateJavascript("delete window[Symbol.for('tvbridge.local.home.geometry.v62')]",null)
+                view.evaluateJavascript("(function(){var k=Symbol.for('tvbridge.local.home.geometry.v62'),s=window[k];if(s&&s.paint)s.paint(0);if(s&&s.paintStyle)s.paintStyle.remove();delete window[k]})()",null)
         }
         homeGeometryScript = null''')
     s=once(s,'    private fun dropView(rendererGone: Boolean = false) {','''    private fun dropView(rendererGone: Boolean = false) {
@@ -95,7 +95,14 @@ def engine(s):
     internal fun hasHomeLogicalFocus(): Boolean = cursorLayout?.homeLogicalHover == true
 
     internal fun clearHomeLogicalFocus() {
-        cursorLayout?.homeLogicalHover = false
+        cursorLayout?.resetHomeLogicalHoverStream()
+        paintHomeLogicalFocus(0)
+    }
+
+    private fun paintHomeLogicalFocus(targetId: Int) {
+        val view = webView ?: return
+        if (!isolatedGenerated || !view.isCurrentGeneratedDocument(tab.url)) return
+        view.evaluateJavascript("(function(){var s=window[Symbol.for('tvbridge.local.home.geometry.v62')];if(s&&s.paint)s.paint(" + targetId + ");})()", null)
     }
 
     private var homeGeometryScript: String? = null
@@ -182,11 +189,11 @@ def engine(s):
         }
     }
 
-    internal fun showHomeLogicalFocus(rect: android.graphics.RectF, restartHover: Boolean = false) {
+    internal fun showHomeLogicalFocus(targetId: Int) {
         val layout = cursorLayout ?: return
-        if (restartHover || !layout.homeLogicalHover) layout.resetHomeLogicalHoverStream()
+        layout.resetHomeLogicalHoverStream()
         layout.homeLogicalHover = true
-        layout.cursorDrawerDelegate.moveHomeLogicalHover(rect.centerX(), rect.centerY())
+        paintHomeLogicalFocus(targetId)
     }
 
     /** Only called after explicit OK, with current revalidated geometry. Existing native click path. */
@@ -387,7 +394,7 @@ def shell(s):
         homeGeometry=snapshot.choose(target.id)
         homeGeometryTargetId=target.id
         homeLogicalDetailsOpen=target.detailsOpen
-        session.engine.showHomeLogicalFocus(homeTargetRect(target))
+        session.engine.showHomeLogicalFocus(target.id)
     }
 
     private fun storeHomePreference(session:HomeLogicalSession, expected:String) {
@@ -628,9 +635,8 @@ def shell(s):
             homeGeometryTargetId=target.id
             homeLogicalDetailsOpen=target.detailsOpen
             homeLogicalDetailsPending=false
-            // Resume or a real menu transition starts a fresh pointer hover stream,
-            // while normal direction moves reuse the existing stream.
-            session.engine.showHomeLogicalFocus(homeTargetRect(target), restartHover=action==0||action==6||action==7)
+            // Highlight the selected element independently of the mouse hover stream.
+            session.engine.showHomeLogicalFocus(target.id)
             homeLogicalVisible=true
             homeReadyRetryOwner=null
             if(action==0)android.util.Log.d("TVBridgeHomeFocus",
@@ -834,7 +840,13 @@ def shell(s):
     s=once(s,'    private fun focusPage() {\n        controller.currentTab.value?.webEngine?.getView()?.requestFocus()','''    private fun focusPage() {
         controller.currentTab.value?.webEngine?.getView()?.requestFocus()
         if(bridgeHomeCursorGate.waiting()&&!isPageCovered())bridgePlaceHomeCursor()''')
-    # Existing overlay transitions synchronously remove the ring; no drawing/listener loop is added.
+    # Transfer focus before thumbnail capture or menu animation.
+    s=once(s,'    private fun showMenuOverlay(onShown: (() -> Unit)? = null) {','''    private fun showMenuOverlay(onShown: (() -> Unit)? = null) {
+        if (homeLogicalSession != null) {
+            clearHomeLogicalFocus(preserveForChrome = true)
+            bridgeHomeCursorGate.rearmActiveHome()
+        }''')
+    # Existing overlay transitions synchronously remove the logical highlight.
     s=once(s,'    private fun updatePageCovered() = pageVideoHint.setBlocked(isPageCovered() || bridgeDrawer?.opened == true || bridgeDrawerOffered)','''    private fun updatePageCovered() {
         val covered = isPageCovered() || bridgeDrawer?.opened == true || bridgeDrawerOffered
         if (covered && homeLogicalSession != null) {

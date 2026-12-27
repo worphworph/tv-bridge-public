@@ -64,4 +64,29 @@ window.innerWidth=900;snap=run(8,sid);assert.equal(snap.target.id,sid);
 // Explicit leaving actual native focus is a narrow blur, no DOM scan.
 document.activeElement=search;const searchId=snap.items.find(x=>x.search).id;const scans=scanCount;
 run(9,searchId);assert.equal(blur,1);assert.equal(scanCount,scans);
+// A renderer losing native hover cannot lose the logical mark. Selection changes
+// and clearing the native menu use one explicit node; no new geometry scan.
+for (const e of elements) {
+ e.setAttribute=(k,v)=>{e.attrs={...e.attrs,[k]:v}};
+ e.removeAttribute=k=>{if(e.attrs)delete e.attrs[k]};
+}
+let styles=[];
+document.styleSheets=[{cssRules:[{selectorText:'.tile:hover,.search:hover',style:{cssText:'background:red;'}}]}];
+document.createElement=()=>({});
+document.head={appendChild(style){styles.push(style);}};
+snap=run(0,lid);
+const beforePaint=scanCount;
+const paint=vm.runInContext("window[Symbol.for('tvbridge.local.home.geometry.v62')].paint",ctx);
+paint(lid);
+assert.equal(left.attrs['data-tvbridge-home-selected'],'');
+assert.match(styles[0].textContent,/\.tile\[data-tvbridge-home-selected\]/);
+paint(sid);
+assert.equal(left.attrs['data-tvbridge-home-selected'],undefined);
+assert.equal(summary.attrs['data-tvbridge-home-selected'],'');
+paint(0);
+assert.equal(summary.attrs['data-tvbridge-home-selected'],undefined);
+paint(sid);
+assert.equal(summary.attrs['data-tvbridge-home-selected'],'');
+assert.equal(styles.length,1);
+assert.equal(scanCount,beforePaint);
 console.log('snapshot and live target, no full OK scan, checked preference delayed, restore ack, details Back, resize and blur passed');

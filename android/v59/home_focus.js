@@ -5,6 +5,37 @@
   if(!(w>0&&h>0))return null;
   var key=Symbol.for('tvbridge.local.home.geometry.v62');
   var s=window[key]||(window[key]={ids:new WeakMap(),nodes:new Map(),next:1,selected:null,clicked:null,clickedPref:null});
+  // Derive the owned Home's authored hover rules once, without persisting an edit.
+  if(!s.paint)s.paint=function(targetId){
+   var node=targetId>0?s.nodes.get(targetId):null;
+   if(s.painted&&s.painted!==node)s.painted.removeAttribute('data-tvbridge-home-selected');
+   s.painted=null;
+   if(!node||node.isConnected===false)return;
+   if(!s.paintStyle){
+    var rules=[],count=0;
+    function collect(list,wrappers){
+     if(!list||wrappers.length>4)return;
+     for(var j=0;j<list.length&&count<256;j++){
+      var rule=list[j];count++;
+      if(rule.selectorText&&rule.selectorText.indexOf(':hover')>=0&&rule.style){
+       var css=rule.selectorText.replace(/:hover\b/g,'[data-tvbridge-home-selected]')+'{'+rule.style.cssText+'}';
+       for(var k=wrappers.length-1;k>=0;k--)css=wrappers[k]+'{'+css+'}';
+       rules.push(css);
+      }else if(rule.cssRules&&rule.conditionText){
+       var kind=rule.cssText.indexOf('@media')===0?'@media':rule.cssText.indexOf('@supports')===0?'@supports':null;
+       if(kind)collect(rule.cssRules,wrappers.concat(kind+' '+rule.conditionText));
+      }
+     }
+    }
+    for(var i=0;i<(document.styleSheets||[]).length&&count<256;i++){
+     try{collect(document.styleSheets[i].cssRules,[]);}catch(_){}
+    }
+    var style=document.createElement('style');
+    style.textContent=rules.join('\n')||':where([data-tvbridge-home-selected]){outline:2px solid currentColor;outline-offset:-2px}';
+    (document.head||document.documentElement).appendChild(style);s.paintStyle=style;
+   }
+   node.setAttribute('data-tvbridge-home-selected','');s.painted=node;
+  };
   function id(e){if(!e)return 0;var n=s.ids.get(e);if(!n){n=s.next++;if(n>1000000000)throw Error('id');s.ids.set(e,n);}return n;}
   function marked(e){var c=e&&e.tagName==='LABEL'?e.control:e;return c&&c.tagName==='INPUT'&&
    (c.type||'').toLowerCase()==='radio'&&!c.disabled&&c.getAttribute('data-tvbridge-pref')==='search-engine'?c:null;}

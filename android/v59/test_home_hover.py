@@ -1,4 +1,4 @@
-"""Source-level contract: Home visuals come exclusively from native hover / authored CSS."""
+"""Source-level contract: logical Home highlighting uses authored CSS, without DOM focus."""
 import pathlib, unittest
 HERE=pathlib.Path(__file__).parent
 class HomeHoverTests(unittest.TestCase):
@@ -10,6 +10,13 @@ class HomeHoverTests(unittest.TestCase):
         self.assertIn('if (!homeLogicalOwnerActive && !homeLogicalHover) cursorDrawerDelegate.dispatchDraw(canvas)',s)
         self.assertIn('mouseEmulator.move(cursorPosition.x, cursorPosition.y, false)',s)
         self.assertIn('mouseEmulator.detach()',s)
+        self.assertIn('paintHomeLogicalFocus(targetId)',s)
+        self.assertIn('paintHomeLogicalFocus(0)',s)
+        self.assertIn('session.engine.showHomeLogicalFocus(target.id)',s)
+        self.assertIn('clearHomeLogicalFocus(preserveForChrome = true)',s)
+        self.assertIn('private fun showMenuOverlay(onShown:',s)
+        self.assertNotIn('showHomeLogicalFocus(homeTargetRect(target)',s)
+
         self.assertIn('cursor.click(showCursor = false, keepHover = keepHover)',s)
         self.assertIn('session.engine.clickHomeLogicalFocus(homeTargetRect(target),keepHover=!target.editable)',s)
         self.assertIn('val pressed=homeOkDown;homeOkDown=null',s)
@@ -57,7 +64,7 @@ class HomeHoverTests(unittest.TestCase):
         self.assertIn('if (homeGeometryProbeAction != 5 && !homeLogicalDetailsBackPending) {homeGeometryQueued=action',s)
         self.assertIn('if(old==null || !old.nearby(target,tolerance))',s)
         self.assertIn('homeGeometryScript ?: runCatching',s)
-        self.assertIn('delete window[Symbol.for',s)
+        self.assertIn('delete window[k]',s)
         self.assertIn('homeGeometryScript = null',s)
         self.assertIn('home_preference_candidate',s)
         self.assertIn('home_preference_unconfirmed',s)

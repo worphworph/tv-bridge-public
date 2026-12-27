@@ -1199,7 +1199,7 @@
                         "page.locate", "tabs.open", "tabs.open_state", "tabs.select", "tabs.close")) {
                     // DOM input has its own isolated transport and needs no physical focus change.
                     // Preserve the user's explicit page/chrome mode; reject protected overlays.
-                    val ready = if (preserveDomChrome) shell.bridgeCaptureReady()
+                    val ready = if (preserveDomChrome) shell.bridgeBackgroundCloseAllowed()
                     else kotlinx.coroutines.withTimeoutOrNull(1200L) {
                         var state = shell.bridgePreparePageInput()
                         while (state == "closing") {

@@ -98,3 +98,40 @@ test('native interface state, close, and address editing require protocol 19',()
  assert.equal(validProtocol15Receipt(read,receipt),true);
  assert.equal(validProtocol15Receipt(edit,{results:[{action:'native.ui',state:'completed',edited_chars:24,navigation_requested:false}],remaining_steps:0,stop_reason:'finished'}),true);
 });
+
+test('protocol 21 groups context, Go and guarded edit+Go; old clients retain previous modes',()=>{
+ const context=step({mode:'context',open_main:true}),go=step({mode:'address',operation:'go',expected_address:'https://example.org/'}),set=step({mode:'address_workflow',operation:'set',expected_address:'old',text:'new'}),replace=step({mode:'address_workflow',operation:'replace',expected_address:'old',text:'n',start:0,end:1});
+ for(const s of [context,go,set,replace]){
+  assert.equal(supportedStep(s,20),false);assert.equal(supportedStep(s,21),true);
+  assert.deepEqual(validateSteps([s]),[s]);
+  assert.throws(()=>validateSteps([s,{action:'page.current'}]));
+ }
+ for(const protocol of [18,19,20]){
+  const p=capabilitiesFor(protocol).find(x=>x.action==='native.ui').args.properties;
+  assert.equal(p.open_main,undefined);assert.ok(!p.mode.enum.includes('context'));assert.ok(!p.operation?.enum.includes('go'));
+ }
+ const p=capabilitiesFor(21).find(x=>x.action==='native.ui').args.properties;
+ assert.ok(p.mode.enum.includes('context'));assert.ok(p.operation.enum.includes('go'));
+ for(const a of [{mode:'context'},{...context.args,text:'x'},{...go.args,text:'x'},{...go.args,expected_address:undefined},{mode:'address_workflow',operation:'go',expected_address:'x'},{...replace.args,end:4},{...set.args,text:'x'.repeat(2049)}])assert.throws(()=>validateSteps([step(a)]));
+});
+
+test('grouped UI receipts reject false completion, address leaks and malformed observations',()=>{
+ const context=step({mode:'context',open_main:true}), go=step({mode:'address',operation:'go',expected_address:'https://example.org/'});
+ const i={chrome_visible:true,transitioning:false,media_fullscreen:false,page_visible:true,panels:[]};
+ const receipt=r=>({results:[{action:'native.ui',...r}],remaining_steps:0,stop_reason:'finished'});
+ const ctx={state:'completed',interface:i,address:{editing:false,redacted:true},observation:{verified:true,kind:'settled_context'}};
+ assert.equal(validProtocol15Receipt(context,receipt(ctx)),true);
+ assert.equal(validProtocol15Receipt(context,receipt({...ctx,address:{...ctx.address,text:'secret'}})),false);
+ assert.equal(validProtocol15Receipt(context,receipt({...ctx,interface:{...i,transitioning:true}})),false);
+ const pending={state:'context_requested',interface:i,observation:{verified:false,kind:'context_pending'}};
+ assert.equal(validProtocol15Receipt(context,receipt(pending)),true);
+ assert.equal(validProtocol15Receipt(context,receipt({...pending,address:ctx.address})),false);
+ const nav={state:'completed',navigation_requested:true,committed_chars:20,interface:i,observation:{verified:true,kind:'navigation_committed',target_matches:true,interface_preserved:true}};
+ for(const s of [go,step({mode:'address_workflow',operation:'set',expected_address:'old',text:'new'})]){
+  assert.equal(validProtocol15Receipt(s,receipt(nav)),true);
+  assert.equal(validProtocol15Receipt(s,receipt({...nav,url:'secret'})),false);
+  assert.equal(validProtocol15Receipt(s,receipt({...nav,observation:{...nav.observation,target_matches:false}})),false);
+  assert.equal(validProtocol15Receipt(s,receipt({...nav,state:'navigation_requested',observation:{...nav.observation,kind:'unexpected_redirect',target_matches:false}})),true);
+  assert.equal(validProtocol15Receipt(s,receipt({...nav,state:'navigation_requested',observation:{...nav.observation,kind:'navigation_pending'}})),false);
+ }
+});

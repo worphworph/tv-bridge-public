@@ -585,3 +585,21 @@ test('protocol 21 semantic zoom is separately negotiated and V70 cannot claim an
  const claimed=(await call('/device/poll',modern)).body.command;
  assert.equal(claimed.id,q.id);assert.deepEqual(claimed.steps,[step]);
 });
+
+test('protocol 22 image zoom negotiates separately and earlier client cannot claim it',async()=>{
+ const {tool,call}=harness();
+ const old={protocol:15,publication_recovery:true,native_filters:true,native_ui:true,native_ui_state:true,smart_zoom:true,semantic_zoom:true,native_ui_workflow:true};
+ const modern={...old,described_zoom:true};
+ const step={action:'page.zoom_fit',args:{target:'described',role:'image',document_handle:'a'.repeat(32),query:'Callanish Stones, erected in the late Neolithic'}};
+ await call('/device/poll',old);
+ assert.equal((await tool('tv_capabilities')).protocol,21);
+ assert.equal((await tool('tv_action',{steps:[step],wait_ms:0})).state,'update_required');
+ await call('/device/poll',modern);
+ const caps=await tool('tv_capabilities');assert.equal(caps.protocol,22);
+ assert.ok(caps.actions.find(x=>x.action===step.action).args.properties.target.enum.includes('described'));
+ const q=await tool('tv_action',{steps:[step],wait_ms:0});
+ assert.equal(q.state,'queued');
+ assert.equal((await call('/device/poll',old)).body.command,null);
+ const claimed=(await call('/device/poll',modern)).body.command;
+ assert.equal(claimed.id,q.id);assert.deepEqual(claimed.steps,[step]);
+});

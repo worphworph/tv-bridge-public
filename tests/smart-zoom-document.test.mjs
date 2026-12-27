@@ -14,7 +14,9 @@ function setup(){
  function element(tag,box){
   return {tagName:tag.toUpperCase(),isConnected:true,parentElement:null,clientWidth:box.width,clientHeight:box.height,
    scrollWidth:box.width,scrollHeight:box.height,box,nodeTexts:[],children:[],attrs:{},getAttribute(k){return this.attrs[k]??null;},
-   matches(sel){return sel.split(',').some(s=>s===tag||s.startsWith(tag+'[')&&tag==='input');},
+   matches(sel){return sel.split(',').some(s=>s===tag||s.startsWith(tag+'[')&&tag==='input'||
+       s==="[role='figure']"&&this.attrs.role==='figure'||s==="[role='caption']"&&this.attrs.role==='caption'||
+       s==='.thumbinner'&&this.attrs.class==='thumbinner'||s==='.thumbcaption'&&this.attrs.class==='thumbcaption');},
    closest(){return null;},getBoundingClientRect(){return this.box;},
    contains(x){return this===x||this.children.some(c=>c.contains(x));},querySelectorAll(){return this.children;}};
  }
@@ -34,8 +36,25 @@ function setup(){
  leftTable.attrs['aria-label']=rightTable.attrs['aria-label']='Results';
  body.children=[heading,form,leftTable,rightTable];leftTable.parentElement=rightTable.parentElement=body;
  function descendants(root){return root.children.flatMap(el=>[el,...descendants(el)]);}
+ let pictures=[];
+ function addPicture(caption,alt,top,legacy=false){
+   const group=element(legacy?'div':'figure',rect(420,top,340,250));
+   if(legacy)group.attrs.class='thumbinner';
+   const link=element('a',rect(430,top+10,320,210));
+   const img=element('img',rect(430,top+10,320,210));
+   img.attrs.alt=alt;img.complete=true;img.naturalWidth=640;
+   const cap=element(legacy?'div':'figcaption',rect(420,top+220,340,30));
+   if(legacy)cap.attrs.class='thumbcaption';
+   cap.textContent=caption;
+   const nestedLink=element('a',rect(420,top+220,100,30));cap.children=[nestedLink];nestedLink.parentElement=cap;
+   group.children=[link,cap];link.children=[img];
+   img.parentElement=link;link.parentElement=cap.parentElement=group;group.parentElement=body;
+   group.querySelectorAll=sel=>descendants(group).filter(el=>el.matches(sel));
+   body.children.push(group);pictures.push(img);
+   return {group,link,img,cap};
+ }
  let entries=[form],modals=[];
- const document={body,documentElement:docel,activeElement:body,readyState:'complete',visibilityState:'visible',title:'Fixture',querySelectorAll(sel){return sel.startsWith("dialog[open]")?modals:sel.startsWith("form,")?entries:[];},
+ const document={body,documentElement:docel,activeElement:body,readyState:'complete',visibilityState:'visible',title:'Fixture',querySelectorAll(sel){return sel.startsWith("dialog[open]")?modals:sel.startsWith("form,")?entries:sel==="img"?pictures:descendants(body).filter(el=>el.matches(sel));},
   elementFromPoint(x,y){return [...descendants(body)].reverse().find(el=>el.box.left<=x&&el.box.right>=x&&el.box.top<=y&&el.box.bottom>=y)||body;},
   createTreeWalker(root,kind){let i=-1;const nodes=kind===4?root.nodeTexts:descendants(root);return {nextNode(){return ++i<nodes.length;},get currentNode(){return nodes[i];}};},
   createRange(){let node;return {selectNodeContents(n){node=n;},getClientRects(){return [node.box];}};}};
@@ -46,7 +65,13 @@ function setup(){
   crypto:webcrypto,communicatePort:{onMessage:{addListener(fn){handler=fn;}}},send(data){sent.push(JSON.parse(data));}});
  let n=0;
  function call(args={}){const request_id=String(++n);handler({tvBridgeRequest:{action:'zoom_fit_probe',expected_url:location.href,request_id,...args}});return sent.find(x=>x.tvBridgeReply===request_id).result;}
- return {call,viewport,input,form,rightTable,document,heading,events,openModal(){modals=[element("dialog",rect(450,30,300,180))];},duplicate(){entries=[form,element('form',rect(10,20,800,250))];entries[1].children=[input,button];},expire(){clock=7100;}};
+ function addBlock(tag,label,box,role){
+  const el=element(tag,box);el.textContent=label;el.attrs['aria-label']=label;
+  if(role)el.attrs.role=role;
+  el.nodeTexts=[{nodeValue:label,parentElement:el,box:rect(box.left+2,box.top+2,Math.min(100,box.width-4),Math.min(20,box.height-4))}];
+  el.parentElement=body;body.children.push(el);return el;
+ }
+ return {call,viewport,input,form,rightTable,document,heading,events,addPicture,pictures,window,rect,addBlock,openModal(){modals=[element("dialog",rect(450,30,300,180))];},duplicate(){entries=[form,element('form',rect(10,20,800,250))];entries[1].children=[input,button];},expire(){clock=7100;}};
 }
 test('smart fit unions actual text ranges, controls, checkbox and button, not the 904px blank form/heading',()=>{
  const f=setup(),r=f.call({zoom_target:'form'});
@@ -99,4 +124,91 @@ test('exact actionable element uses its original guarded identity and a newer sn
  assert.equal(f.call(args).region_kind,'element');
  f.call({action:'state'});
  assert.equal(f.call(args).error,'snapshot_expired');
+});
+
+test('described offscreen caption resolves actual linked image on a long article, not its caption or link',()=>{
+ const f=setup(),d=f.document.documentElement;
+ d.scrollHeight=f.document.body.scrollHeight=12000;
+ // A bounded long article with many unrelated images and figure captions.
+ for(let i=0;i<120;i++)f.addPicture('Unrelated caption '+i,'Unrelated alt '+i,600+i*65);
+ const target=f.addPicture('Callanish Stones, erected in the late Neolithic','Standing stones',10200);
+ const state=f.call({action:'state'});
+ const args={zoom_target:'described',role:'image',expected_document_id:state.document_id,query:'Callanish Stones, erected in the late Neolithic'};
+ const hit=f.call(args);
+ assert.equal(hit.region_kind,'image');
+ assert.deepEqual(hit.rect,[430,10210,750,10420]);
+ assert.equal(hit.image_ready,false);
+ assert.equal(Object.hasOwn(hit,'query'),false);
+ const token={zoom_token:hit.zoom_token,expected_document_id:hit.document_id};
+ // Native scroll moves the selected node into view. Geometry changes but
+ // the exact image identity survives; lazy content still must load.
+ f.viewport.pageTop=10050;f.window.scrollY=10050;
+ target.img.box=f.rect(430,160,320,210);target.cap.box=f.rect(420,370,340,30);
+ target.img.complete=false;
+ assert.equal(f.call(token).image_ready,false);
+ target.img.complete=true;
+ assert.equal(f.call(token).image_ready,true);
+ target.cap.textContent='Different photograph';
+ assert.equal(f.call(token).error,'zoom_region_changed');
+});
+test('alt, legacy caption, ambiguity, stale document, scan bound, fixed and multi-image figure',()=>{
+ const f=setup();f.document.documentElement.scrollHeight=f.document.body.scrollHeight=5000;
+ const a=f.addPicture('Historical site','Exact alt',700,true);
+ const state=f.call({action:'state'}),args={zoom_target:'described',role:'image',expected_document_id:state.document_id};
+ assert.equal(f.call({...args,query:'exact ALT'}).region_kind,'image');
+ assert.equal(f.call({...args,query:'Historical site'}).region_kind,'image');
+ assert.equal(f.call({...args,expected_document_id:'a'.repeat(32),query:'Historical site'}).error,'page_changed');
+ assert.equal(f.call({...args,query:'site'}).error,'element_not_found');
+ a.group.position='fixed';
+ assert.equal(f.call({...args,query:'Historical site'}).error,'zoom_region_unavailable');
+ a.group.position='static';
+ const b=f.addPicture('Historical site','Other alt',1100);
+ assert.equal(f.call({...args,query:'Historical site'}).error,'zoom_region_ambiguous');
+ b.cap.textContent='Other site';
+ // A shared caption with two substantial images cannot be disambiguated.
+ a.group.children.push(b.img);b.img.parentElement=a.group;
+ assert.equal(f.call({...args,query:'Historical site'}).error,'zoom_region_ambiguous');
+ assert.equal(f.call({...args,query:'Exact alt'}).region_kind,'image');
+ for(let i=0;i<512;i++)f.pictures.push(b.img);
+ assert.equal(f.call({...args,query:'Exact alt'}).error,'zoom_search_limited');
+});
+
+test('one described resolver handles common semantic roles, exact labels and spatial qualifiers',()=>{
+ const f=setup();
+ const cases=[['header','header'],['footer','footer'],['article','article'],['section','section'],['aside','aside'],
+ ['nav','nav'],['main','main'],['heading','h2'],['paragraph','p'],['table','table'],
+ ['group','fieldset'],['control','button'],['block','div']];
+ let offset=0;
+ for(const [role,tag] of cases){
+  const label='Unique '+role,box=f.rect(140+offset,220,180,48);
+  const el=f.addBlock(tag,label,box);
+  const state=f.call({action:'state'}),r=f.call({zoom_target:'described',role,query:label,expected_document_id:state.document_id});
+  assert.equal(r.region_kind,'described',role+JSON.stringify(r));
+  assert.equal(r.semantic_kind,role);
+  assert.equal(Object.hasOwn(r,'query'),false);
+  el.isConnected=false;offset++;
+ }
+ const l=f.addBlock('table','Matching result',f.rect(120,260,220,70));
+ const r=f.addBlock('table','Matching result',f.rect(630,260,220,70));
+ const state=f.call({action:'state'}),args={zoom_target:'described',role:'table',expected_document_id:state.document_id};
+ assert.equal(f.call({...args,query:'Matching result'}).error,'zoom_region_ambiguous');
+ // Only the current visible right-side table matches the qualifier.
+ assert.deepEqual(f.call({...args,query:'Matching result',position:'right'}).rect,[630,260,850,330]);
+ l.isConnected=r.isConnected=false;
+ assert.equal(f.call({...args,query:'Matching result',position:'top'}).error,'element_not_found');
+});
+test('visible sticky navigation is accepted with anchored geometry, offscreen anchored panel is rejected',()=>{
+ const f=setup();
+ f.viewport.pageLeft=0;f.viewport.pageTop=0;f.viewport.width=960;f.viewport.height=540;f.viewport.scale=1;
+ const nav=f.addBlock('nav','Appearance',f.rect(650,24,196,434));
+ nav.position='sticky';
+ const state=f.call({action:'state'}),args={zoom_target:'described',role:'nav',query:'Appearance',expected_document_id:state.document_id};
+ const r=f.call(args);
+ assert.equal(r.anchored,true);assert.deepEqual(r.rect,[650,24,846,458]);
+ const reg=state.layout.nodes.find(x=>x.kind==='nav'&&x.label==='Appearance');
+ assert.ok(reg);
+ const exact=f.call({zoom_target:'region',expected_document_id:state.document_id,snapshot_id:state.snapshot_id,region_id:reg.id});
+ assert.equal(exact.anchored,true);
+ nav.box=f.rect(900,24,196,434);
+ assert.equal(f.call(args).error,'zoom_region_unavailable');
 });

@@ -417,18 +417,33 @@
         if(BridgeConfig.read(this@MainActivity)?.browserAiControl!=true)return reject("browser_ai_control_disabled")
         val args=step.optJSONObject("args")?:return reject("invalid_args")
         val target=args.optString("target","auto")
-        val exact=target in setOf("region","element")
+        val exact=target in setOf("region","element","described")
         val tab=controller.currentTab.value?:return reject("no_active_tab")
         val selected=if(exact){
-            val field=if(target=="region")"region_id" else "element_id"
-            if(args.keys().asSequence().toSet()!=setOf("target","document_handle","snapshot_id",field)||
-                !args.optString("snapshot_id").matches(Regex("[a-f0-9]{32}")))return reject("invalid_args")
-            val rawId=args.opt(field)
-            if(rawId !is Int||rawId !in 1..(if(target=="region")48 else 24))return reject("invalid_args")
             val bound=bridgeDocumentTarget
             if(bound==null||bound.handle!=args.optString("document_handle")||bound.tab!==tab||bound.url!=tab.url||
                 android.os.SystemClock.elapsedRealtime()>=bound.until)return reject("page_changed")
-            org.json.JSONObject().put("expected_document_id",bound.documentId).put("snapshot_id",args.optString("snapshot_id")).put(field,rawId)
+            val result=org.json.JSONObject().put("expected_document_id",bound.documentId)
+            if(target=="described"){
+                val query=args.opt("query")
+                val role=args.opt("role")
+                val position=args.opt("position")
+                if(args.keys().asSequence().any { it !in setOf("target","document_handle","query","role","position") }||
+                    query!=null&&(query !is String||query.length !in 2..300||query!=query.trim()||query.any { it.code<32||it.code==127 })||
+                    role!=null&&role !in setOf("image","figure","heading","paragraph","section","article","main","header","footer","table","aside","nav","form","group","control","block")||
+                    position!=null&&position !in setOf("left","right","top","bottom")||
+                    query==null&&(role==null||position==null))return reject("invalid_args")
+                if(query!=null)result.put("query",query)
+                if(role!=null)result.put("role",role)
+                if(position!=null)result.put("position",position)
+            }else{
+                val field=if(target=="region")"region_id" else "element_id"
+                if(args.keys().asSequence().toSet()!=setOf("target","document_handle","snapshot_id",field)||
+                    !args.optString("snapshot_id").matches(Regex("[a-f0-9]{32}")))return reject("invalid_args")
+                val rawId=args.opt(field)
+                if(rawId !is Int||rawId !in 1..(if(target=="region")48 else 24))return reject("invalid_args")
+                result.put("snapshot_id",args.optString("snapshot_id")).put(field,rawId)
+            }
         }else{
             if(target !in setOf("auto","form","main")||args.keys().asSequence().any { it !in setOf("expected_url","target") }||!args.has("expected_url"))return reject("invalid_args")
             null

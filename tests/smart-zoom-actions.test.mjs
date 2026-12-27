@@ -46,3 +46,25 @@ test('semantic zoom requires an exact returned document handle, snapshot and one
  assert.deepEqual(current.properties.target.enum,['auto','form','main','region','element']);
  assert.equal(current.oneOf.length,3);
 });
+
+test('protocol 22 described zoom has a single guarded semantic query and no arbitrary selectors',()=>{
+ const action='page.zoom_fit',document_handle='a'.repeat(32),step={action,args:{target:'described',role:'image',document_handle,query:'Callanish Stones, erected in the late Neolithic'}};
+ assert.deepEqual(validateSteps([step]),[step]);
+ assert.equal(supportedStep(step,21),false);
+ assert.equal(supportedStep(step,22),true);
+ const old=capabilitiesFor(21).find(x=>x.action===action).args;
+ const current=capabilitiesFor(22).find(x=>x.action===action).args;
+ assert.equal(old.properties.query,undefined);
+ assert.equal(current.oneOf.length,4);
+ assert.ok(current.properties.target.enum.includes('described'));
+ for(const args of [{...step.args,query:' '},{...step.args,query:'a'.repeat(301)},{...step.args,query:'image\nname'},{...step.args,document_handle:'invalid'}, {...step.args,expected_url:'https://example.test'},{...step.args,selector:'img'}, {...step.args,region_id:1},{target:'described',role:'image',expected_url:'https://example.test',query:'test'}])
+  assert.throws(()=>validateSteps([{action,args}]));
+});
+
+test('described spatial targets require a native role and position, query is optional only for this case',()=>{
+ const action='page.zoom_fit',document_handle='a'.repeat(32);
+ const args={target:'described',document_handle,role:'table',position:'right'};
+ assert.equal(validateSteps([{action,args}]).length,1);
+ for(const change of [{role:'img[src]'},{position:'diagonal'},{position:undefined},{role:undefined},{target:'region'}])
+   assert.throws(()=>validateSteps([{action,args:{...args,...change}}]));
+});

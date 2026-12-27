@@ -1052,15 +1052,27 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         return p;
     }
     function zoomFitKind(el){return el.matches("form,[role='form']")?"form":"main";}
-    function zoomFitRegion(root,viewport,exact=false){
+    function zoomAnchored(root){
+        for(let n=root,depth=0;n&&n!==document.documentElement&&depth++<40;n=composedParent(n))
+            if(["fixed","sticky"].includes(getComputedStyle(n).position))return true;
+        return false;
+    }
+    function zoomRectVisible(rect,v){return rect[0]>=v.x-2&&rect[1]>=v.y-2&&rect[2]<=v.x+v.w+2&&rect[3]<=v.y+v.h+2;}
+    function zoomFitRegion(root,viewport,exact=false,allowAnchored=false){
         if(!geometry(root))return null;
         // Native viewport scrolling cannot move fixed/sticky or independently
         // scrollable panels. Decline rather than falsely claim a full fit.
         for(let n=root,depth=0;n&&n!==document.documentElement&&depth++<40;n=composedParent(n)){
             const style=getComputedStyle(n);
-            if(["fixed","sticky"].includes(style.position))return null;
+            if(["fixed","sticky"].includes(style.position)&&!allowAnchored)return null;
             if(n!==document.body&&((/auto|scroll|hidden|clip/.test(style.overflowX||"")&&n.scrollWidth>n.clientWidth+2)||
-                (/auto|scroll|hidden|clip/.test(style.overflowY||"")&&n.scrollHeight>n.clientHeight+2)))return null;
+                (/auto|scroll|hidden|clip/.test(style.overflowY||"")&&n.scrollHeight>n.clientHeight+2))){
+                // A visible anchored panel may itself scroll; fit its visible
+                // box, never claim the hidden content or move an inner scroll.
+                if(!allowAnchored||!exact)return null;
+                const panel=geometry(n),r=geometry(root);
+                if(!panel||!r||r.left<panel.left-2||r.top<panel.top-2||r.right>panel.right+2||r.bottom>panel.bottom+2)return null;
+            }
         }
         const sx=window.scrollX,sy=window.scrollY;
         if(!Number.isFinite(sx)||!Number.isFinite(sy))return null;
@@ -1134,10 +1146,139 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             href:target==="element"?ref.href:null,originalRect:target==="region"?ref.rect:ref.zoomRect,
             body:snapshot.body,url:snapshot.url,token:makeId(),until:performance.now()+7000};
         if(!zoomSelectionCurrent(p,true)||modal.length&&!modal[0].contains(p.root))return {error:"zoom_region_changed"};
-        const rect=zoomFitRegion(p.root,viewport,true);
-        if(!rect||rect[2]-rect[0]<48||rect[3]-rect[1]<32)return {error:"zoom_region_unavailable"};
+        p.anchored=zoomAnchored(p.root);
+        const rect=zoomFitRegion(p.root,viewport,true,p.anchored);
+        if(!rect||rect[2]-rect[0]<24||rect[3]-rect[1]<16||p.anchored&&!zoomRectVisible(rect,viewport))return {error:"zoom_region_unavailable"};
         zoomFitPlan=p;
-        return {document_id:documentId,zoom_token:p.token,region_kind:p.kind,rect,viewport};
+        return {document_id:documentId,zoom_token:p.token,region_kind:p.kind,rect,viewport,anchored:p.anchored};
+    }
+    // A described image is a bounded exact semantic search, not a general
+    // selector. Use an actual img node, even when linked or offscreen.
+    const imageGroupSelector="figure,[role='figure'],.thumbinner";
+    const imageCaptionSelector="figcaption,[role='caption'],.thumbcaption";
+    function imageSearchText(value){
+        return typeof value==="string"&&value.length<=1200?value.normalize("NFKC").replace(/\s+/g," ").trim().toLowerCase().replace(/[.!?]+$/,""):"";
+    }
+    function imageEligible(el){
+        const box=geometry(el);
+        return el?.tagName==="IMG"&&!sensitive(el)&&!closestComposed(el,"[contenteditable],input,textarea,select")&&
+            box&&box.width>=48&&box.height>=32;
+    }
+    function imageMatch(el,query,groups){
+        if(["alt","aria-label","title"].some(a=>imageSearchText(el.getAttribute(a))===query))return true;
+        const group=closestComposed(el,imageGroupSelector);
+        if(!group)return false;
+        let entry=groups.get(group);
+        if(!entry){
+            const captions=group.querySelectorAll(imageCaptionSelector);
+            if(captions.length>8)return null;
+            const matched=Array.from(captions).some(c=>closestComposed(c,imageGroupSelector)===group&&
+                imageSearchText(c.textContent)===query&&!sensitive(c)&&geometry(c));
+            // A caption for several non-decorative pictures identifies no
+            // single picture. Never silently select the first image.
+            const images=matched?group.querySelectorAll("img"):[];
+            if(images.length>32)return null;
+            const associated=Array.from(images).filter(i=>closestComposed(i,imageGroupSelector)===group&&imageEligible(i));
+            entry={matched,associated};groups.set(group,entry);
+        }
+        if(!entry.matched)return false;
+        if(entry.associated.length!==1)return null;
+        return entry.associated[0]===el;
+    }
+    function imageReady(el){
+        return el.complete===true&&Number.isFinite(el.naturalWidth)&&el.naturalWidth>0&&
+            hitState(el)==="accessible";
+    }
+    const describedSelectors={
+        image:"img",figure:"figure,[role='figure'],.thumbinner",heading:"h1,h2,h3,h4,h5,h6,[role='heading']",
+        paragraph:"p,[role='paragraph']",section:"section,[role='region']",article:"article,[role='article']",
+        main:"main,[role='main']",header:"header,[role='banner']",footer:"footer,[role='contentinfo']",
+        table:"table,[role='table'],[role='grid']",aside:"aside,[role='complementary']",nav:"nav,[role='navigation']",
+        form:"form,[role='form']",group:"fieldset,[role='group'],details,[role='toolbar'],ul,ol,[role='list']",
+        control:"button,input:not([type='hidden']),select,textarea,summary,a[href],[role='button'],[role='link'],[role='checkbox'],[role='radio']",
+        block:"div,[role='region']"
+    };
+    function describedRole(el,requested){
+        if(requested)return el.matches(describedSelectors[requested])?requested:null;
+        for(const role of Object.keys(describedSelectors))if(el.matches(describedSelectors[role]))return role;
+        return null;
+    }
+    function describedEligible(el,role){
+        if(!el||!role||sensitive(el)||closestComposed(el,"[contenteditable],input[type='password']"))return false;
+        if(role==="image")return imageEligible(el);
+        const box=geometry(el);
+        return !!box&&box.width>=24&&box.height>=16;
+    }
+    function describedMatch(el,role,query,groups){
+        if(!query)return true;
+        if(role==="image")return imageMatch(el,query,groups);
+        const raw=[el.getAttribute("aria-label"),labelledBy(el),el.getAttribute("title")];
+        if(["heading","paragraph","control"].includes(role))raw.push(el.innerText||el.textContent,label(el));
+        if(role==="figure"){
+            const captions=el.querySelectorAll(imageCaptionSelector);
+            if(captions.length>8)return null;
+            for(const c of captions)if(closestComposed(c,imageGroupSelector)===el)raw.push(c.textContent);
+        }
+        if(role==="table"){
+            const captions=el.querySelectorAll("caption");
+            if(captions.length>8)return null;
+            for(const c of captions)if(c.parentElement===el)raw.push(c.textContent);
+        }
+        // A region can have a heading/legend rather than an ARIA label.
+        // Never read an entire long article or div just to name it.
+        raw.push(layoutName(el,layoutKind(el)||role));
+        if(role==="block"){
+            const children=el.childNodes||[];
+            if(children.length<=16)raw.push(Array.from(children).filter(c=>c.nodeType===3).map(c=>c.nodeValue||"").join(" "));
+        }
+        return raw.some(v=>imageSearchText(v)===query);
+    }
+    function describedPosition(rect,v,position){
+        if(!position)return true;
+        // Spatial qualifiers refer to the visible screen, not an arbitrary
+        // half of a very long article. Offscreen lookup uses the exact label.
+        if(rect.right<=0||rect.bottom<=0||rect.left>=innerWidth||rect.top>=innerHeight)return false;
+        const x=(rect.left+rect.right)/2+window.scrollX,y=(rect.top+rect.bottom)/2+window.scrollY;
+        if(x<v.x||x>v.x+v.w||y<v.y||y>v.y+v.h)return false;
+        return position==="left"?x<v.x+v.w/2:position==="right"?x>v.x+v.w/2:position==="top"?y<v.y+v.h/2:y>v.y+v.h/2;
+    }
+    function describedReply(p,rect,viewport){
+        const out={document_id:documentId,zoom_token:p.token,region_kind:p.kind,semantic_kind:p.role,rect,viewport,anchored:p.anchored};
+        if(p.kind==="image")out.image_ready=imageReady(p.root);
+        return out;
+    }
+    function describedZoom(req,viewport,modal){
+        if(req.expected_document_id!==documentId)return {error:"page_changed"};
+        const raw=req.query,role=req.role,position=req.position;
+        if(role!==undefined&&!Object.hasOwn(describedSelectors,role)||position!==undefined&&!["left","right","top","bottom"].includes(position)||
+            raw!==undefined&&(typeof raw!=="string"||raw.length<2||raw.length>300||raw!==raw.trim()||/[\u0000-\u001f\u007f]/.test(raw))||
+            raw===undefined&&(!role||!position))return {error:"invalid_zoom_target"};
+        const query=raw===undefined?null:imageSearchText(raw);
+        if(raw!==undefined&&query.length<2)return {error:"invalid_zoom_target"};
+        const selector=role?describedSelectors[role]:Object.values(describedSelectors).join(",");
+        const start=performance.now(),entries=document.querySelectorAll(selector),groups=new Map();
+        if(entries.length>(role==="image"?512:1600))return {error:"zoom_search_limited"};
+        let chosen=null,chosenRole=null,ambiguous=false;
+        for(const el of entries){
+            if(performance.now()-start>130)return {error:"zoom_search_limited"};
+            if(modal.length&&!modal[0].contains(el))continue;
+            const r=describedRole(el,role);if(!r)continue;
+            const match=describedMatch(el,r,query,groups);
+            if(match===null){ambiguous=true;continue;}
+            if(!match||!describedEligible(el,r)||!describedPosition(geometry(el),viewport,position))continue;
+            if(chosen&&chosen!==el)return {error:"zoom_region_ambiguous"};
+            chosen=el;chosenRole=r;
+        }
+        if(ambiguous)return {error:"zoom_region_ambiguous"};
+        if(!chosen)return {error:"element_not_found"};
+        const anchored=zoomAnchored(chosen);
+        const exact=anchored||!["form","figure","heading","paragraph"].includes(chosenRole);
+        const rect=zoomFitRegion(chosen,viewport,exact,anchored);
+        if(!rect||rect[2]-rect[0]<24||rect[3]-rect[1]<16||anchored&&!zoomRectVisible(rect,viewport))return {error:"zoom_region_unavailable"};
+        const p={root:chosen,kind:chosenRole==="image"?"image":"described",role:chosenRole,query,exact,anchored,
+            body:document.body,url:location.href,token:makeId(),until:performance.now()+7000};
+        zoomFitPlan=p;
+        return describedReply(p,rect,viewport);
     }
     function zoomFitProbe(req){
         const viewport=zoomFitViewport();
@@ -1152,15 +1293,23 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             const p=zoomFitPlan;
             if(!p||p.token!==req.zoom_token||p.until<performance.now()||!p.root.isConnected||
                 p.body!==document.body||p.url!==location.href||modal.length&&!modal[0].contains(p.root))return {error:"zoom_region_changed"};
+            if(p.kind==="image"||p.kind==="described"){
+                if(!describedEligible(p.root,p.role)||describedRole(p.root,p.role)!==p.role||
+                    describedMatch(p.root,p.role,p.query,new Map())!==true||zoomAnchored(p.root)!==p.anchored)return {error:"zoom_region_changed"};
+                const exactRect=zoomFitRegion(p.root,viewport,p.exact,p.anchored);
+                return exactRect?describedReply(p,exactRect,viewport):{error:"zoom_region_changed"};
+            }
             const exact=p.kind==="region"||p.kind==="element";
             if(exact&&!zoomSelectionCurrent(p))return {error:"zoom_region_changed"};
-            const rect=zoomFitRegion(p.root,viewport,exact);
+            if(exact&&zoomAnchored(p.root)!==!!p.anchored)return {error:"zoom_region_changed"};
+            const rect=zoomFitRegion(p.root,viewport,exact,!!p.anchored);
             if(!rect)return {error:"zoom_region_changed"};
-            return {document_id:documentId,zoom_token:p.token,region_kind:p.kind,rect,viewport};
+            return {document_id:documentId,zoom_token:p.token,region_kind:p.kind,rect,viewport,anchored:!!p.anchored};
         }
         zoomFitPlan=null;
         const target=req.zoom_target||"auto";
         if(target==="region"||target==="element")return selectedZoomRegion(req,target,viewport,modal);
+        if(target==="described")return describedZoom(req,viewport,modal);
         if(!["auto","form","main"].includes(target)||req.snapshot_id!==undefined||req.region_id!==undefined||req.element_id!==undefined)return {error:"invalid_zoom_target"};
         const active=document.activeElement;
         const candidates=[],start=performance.now();

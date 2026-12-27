@@ -24,6 +24,26 @@ class BridgeSmartZoomPolicyTest {
         val native=BridgeSmartZoomPolicy.scrollTarget(rect,after,1920,1080,400,300)!!
         assertTrue(native.first<400&&native.second<300)
     }
+    @Test fun tinyValidTargetUsesMaximumRatherThanRejectingAndPreservesBounds() {
+        val v=BridgeSmartZoomPolicy.Viewport(0.0,0.0,1848.0,1040.0,1.0,1848.0,1848.0,12000.0)
+        val imdb=BridgeSmartZoomPolicy.Rect(100.0,100.0,336.0,203.0)
+        assertTrue(BridgeSmartZoomPolicy.desiredFactor(imdb,v)!!>3.5)
+        assertEquals(3.5,BridgeSmartZoomPolicy.factor(imdb,v)!!,0.000001)
+        val offscreen=BridgeSmartZoomPolicy.Rect(430.0,10210.0,750.0,10420.0)
+        val dest=BridgeSmartZoomPolicy.center(offscreen,v)!!
+        assertTrue(dest.y>9500)
+        val centered=v.copy(x=dest.x,y=dest.y)
+        assertTrue(BridgeSmartZoomPolicy.fullyVisible(offscreen,centered))
+        assertNull(BridgeSmartZoomPolicy.factor(BridgeSmartZoomPolicy.Rect(0.0,0.0,1848.0,12000.0),v))
+    }
+    @Test fun anchoredSidePanelMayOnlyPinchWithinVisibleGeometry() {
+        val v=BridgeSmartZoomPolicy.Viewport(0.0,0.0,960.0,540.0,1.0,960.0,960.0,2000.0)
+        val panel=BridgeSmartZoomPolicy.Rect(650.0,24.0,846.0,458.0)
+        val safe=BridgeSmartZoomPolicy.anchoredFactor(panel,v)!!
+        assertTrue(safe>=1.0&&safe<=BridgeSmartZoomPolicy.factor(panel,v)!!)
+        assertNull(BridgeSmartZoomPolicy.anchoredFactor(panel.copy(right=1100.0),v))
+        assertEquals(3.5,BridgeSmartZoomPolicy.factor(BridgeSmartZoomPolicy.Rect(300.0,50.0,350.0,70.0),v)!!,0.000001)
+    }
     @Test fun boundsClampOnlyWhenNeededAndDoNotClaimCenteredWhenNotPossible() {
         val v=BridgeSmartZoomPolicy.Viewport(0.0,0.0,600.0,300.0,1.6,960.0,960.0,540.0)
         val edge=BridgeSmartZoomPolicy.Rect(0.0,0.0,200.0,100.0)

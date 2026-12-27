@@ -18,7 +18,7 @@ internal object BridgeSmartZoomPolicy {
     fun valid(rect: Rect, v: Viewport): Boolean {
         if (!listOf(rect.left,rect.top,rect.right,rect.bottom,v.x,v.y,v.width,v.height,
             v.scale,v.layoutWidth,v.documentWidth,v.documentHeight).all { it.isFinite() }) return false
-        return rect.width>=48 && rect.height>=32 && v.width>=32 && v.height>=32 && v.scale>0 &&
+        return rect.width>=24 && rect.height>=16 && v.width>=32 && v.height>=32 && v.scale>0 &&
             v.layoutWidth>=32 && v.documentWidth>=v.width-2 && v.documentHeight>=v.height-2 &&
             v.documentWidth<=10_000_000 && v.documentHeight<=10_000_000 && v.x>= -2 && v.y>= -2 &&
             v.x+v.width<=v.documentWidth+2 && v.y+v.height<=v.documentHeight+2 &&
@@ -28,8 +28,21 @@ internal object BridgeSmartZoomPolicy {
     // Pinch zoom may clamp to the provider's permitted scale; verify after it.
     fun factor(rect: Rect, v: Viewport): Double? {
         if(!valid(rect,v)) return null
-        val ratio=min(v.width/rect.width,v.height/rect.height)*0.92
-        return ratio.takeIf { it in 0.25..3.5 }
+        val ratio=desiredFactor(rect,v)?:return null
+        return ratio.takeIf { it>=0.25 }?.coerceAtMost(3.5)
+    }
+    fun desiredFactor(rect: Rect,v:Viewport):Double? =
+        if(valid(rect,v))min(v.width/rect.width,v.height/rect.height)*0.92 else null
+    // Fixed/sticky targets cannot be centered by document scrolling.
+    // Limit a viewport-center pinch to a factor that retains the whole
+    // initially visible box; native geometry is verified afterwards.
+    fun anchoredFactor(rect:Rect,v:Viewport):Double? {
+        val desired=factor(rect,v)?:return null
+        if(!fullyVisible(rect,v))return null
+        val x=v.x+v.width/2;val y=v.y+v.height/2
+        val dx=maxOf(abs(rect.left-x),abs(rect.right-x));val dy=maxOf(abs(rect.top-y),abs(rect.bottom-y))
+        val safe=min(v.width/(2*dx),v.height/(2*dy))
+        return min(desired,maxOf(1.0,safe*0.99))
     }
     fun center(rect: Rect, v: Viewport): Origin? {
         if(!valid(rect,v))return null

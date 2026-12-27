@@ -178,3 +178,23 @@ flags, not the destination URL. A completed effect requires verified navigation,
 matching target and preserved interface. Pending navigation, redirects, changed
 browser/tab or unconfirmed interface are reported without asserting success.
 Never automatically replay any requested or uncertain operation.
+
+
+### Protocol 22: one described semantic smart zoom
+
+Use standalone `page.zoom_fit` with `target:"described"`,
+`document_handle` from current `page.state` and either an exact
+`query` (2–300 characters) or `role` and `position`. Optional
+role/position narrow an exact query. The fixed native role vocabulary covers
+image/figure, heading/paragraph/section/article/main, header/footer, table,
+aside/nav, form/group/control/block. It searches the current document once
+within bounds, rejects ambiguous or exhausted searches, and preserves actual
+DOM identity. Exact labels allow offscreen targets; left/right/top/bottom
+refer to the current visible screen. Images resolve alt or associated unique
+caption, not their link/caption box. Fixed/sticky panels are eligible only
+when fully visible and unambiguously measurable; no document-centering
+scroll for an anchored target, and native pinch is conservatively limited.
+The existing maximum relative 3.5× becomes a clamp, not a rejection.
+Only verified full fit reports completed; scale limits remain explicit.
+No arbitrary selectors, page CSS changes, reload, clicks or extra renderer.
+Protocol 22 requires `described_zoom:true` plus protocol 21 flags.

@@ -6,15 +6,17 @@ const choice=(...values)=>({type:'string',enum:values});
 const key={type:'string',pattern:'^[A-Z][A-Z0-9_]{0,79}$'};
 const value={type:'string',pattern:'^(true|false|[0-9]{1,5})$'};
 const change={type:'object',properties:{group:choice(...groups),key,expected:value,value},required:['group','key','expected','value'],additionalProperties:false};
-export const nativeUiSpec={mode:choice('read','apply','open','site_apply','state','close','address'),operation:choice('read','copy','set','replace'),expected_address:{type:'string',maxLength:2048},text:{type:'string',maxLength:2048},start:{type:'integer',minimum:0,maximum:2048},end:{type:'integer',minimum:0,maximum:2048},group:choice('ALL',...groups),target:choice(...menus),expected_url:{type:'string',minLength:1,maxLength:2048},changes:{type:'array',minItems:1,maxItems:8,items:change},expected_revision:{type:'string',pattern:'^[a-f0-9]{64}$'},adblock_enabled:{type:'boolean'},popup_level:{type:'integer',minimum:0,maximum:3},site_view:choice('DESKTOP','MOBILE','TABLET'),player:choice('BUILT_IN','SITE','SITE_PLAIN'),clear_cookies:{type:'boolean'},clear_storage:{type:'boolean'},clear_cache:{type:'boolean'}};
+export const nativeUiSpec={mode:choice('read','apply','open','site_apply','state','close','address','context','address_workflow'),open_main:{type:'boolean'},operation:choice('read','copy','set','replace','go'),expected_address:{type:'string',maxLength:2048},text:{type:'string',maxLength:2048},start:{type:'integer',minimum:0,maximum:2048},end:{type:'integer',minimum:0,maximum:2048},group:choice('ALL',...groups),target:choice(...menus),expected_url:{type:'string',minLength:1,maxLength:2048},changes:{type:'array',minItems:1,maxItems:8,items:change},expected_revision:{type:'string',pattern:'^[a-f0-9]{64}$'},adblock_enabled:{type:'boolean'},popup_level:{type:'integer',minimum:0,maximum:3},site_view:choice('DESKTOP','MOBILE','TABLET'),player:choice('BUILT_IN','SITE','SITE_PLAIN'),clear_cookies:{type:'boolean'},clear_storage:{type:'boolean'},clear_cache:{type:'boolean'}};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v,keys)=>record(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const validKey=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,79}$/.test(v);
 const validValue=v=>typeof v==='string'&&/^(true|false|[0-9]{1,5})$/.test(v);
 export function validateNativeUiArgs(a){
  if(a.mode==='state')return exact(a,['mode']);
- if(a.mode==='address'){
-  if(['read','copy'].includes(a.operation))return exact(a,['mode','operation']);
+ if(a.mode==='context')return exact(a,['mode','open_main'])&&typeof a.open_main==='boolean';
+ if(a.mode==='address'||a.mode==='address_workflow'){
+  if(a.mode==='address'&&['read','copy'].includes(a.operation))return exact(a,['mode','operation']);
+  if(a.mode==='address'&&a.operation==='go')return exact(a,['mode','operation','expected_address']);
   if(a.operation==='set')return exact(a,['mode','operation','expected_address','text'])&&a.text.length<=2048;
   if(a.operation==='replace')return exact(a,['mode','operation','expected_address','text','start','end'])&&a.start<=a.end&&a.end<=a.expected_address.length&&a.expected_address.length-a.end+a.start+a.text.length<=2048;
   return false;
@@ -53,6 +55,8 @@ function validRow(r){
 function validApplied(rows,plan,complete){
  return Array.isArray(rows)&&rows.length<=plan.length&&(!complete||rows.length===plan.length)&&rows.every((r,i)=>exact(r,['group','key','value','restart'])&&r.group===plan[i].group&&r.key===plan[i].key&&r.value===plan[i].value&&typeof r.restart==='boolean');
 }
+const validInterface=i=>exact(i,['chrome_visible','transitioning','media_fullscreen','page_visible','panels'])&&['chrome_visible','transitioning','media_fullscreen','page_visible'].every(k=>typeof i[k]==='boolean')&&Array.isArray(i.panels)&&i.panels.length<=15&&new Set(i.panels).size===i.panels.length&&i.panels.every(k=>['settings','site','bookmarks','downloads','download_screen','history','send','videos','tab_menu','popup_menu','find','player','video_choice','cursor_menu','tab_drawer'].includes(k));
+const validAddress=x=>typeof x?.editing==='boolean'&&typeof x?.redacted==='boolean'&&(x.redacted?exact(x,['editing','redacted']):exact(x,['editing','redacted','text'])&&typeof x.text==='string'&&x.text.length<=2048);
 export function validNativeUiReceipt(step,result){
  const timing=Object.hasOwn(result??{},'timing'),tail=timing?['timing']:[];
  if(timing&&(!exact(result.timing,['native_execution_ms'])||!Number.isInteger(result.timing.native_execution_ms)||result.timing.native_execution_ms<0||result.timing.native_execution_ms>300000))return false;
@@ -66,13 +70,26 @@ export function validNativeUiReceipt(step,result){
  }
  if(result.stop_reason!=='finished')return false;
  if(a.mode==='site_apply')return exact(r,['action','state','confirmation_required'])&&r.state==='site_update_requested'&&typeof r.confirmation_required==='boolean';
+ if(a.mode==='context'){
+  const o=r.observation;
+  if(!validInterface(r.interface)||!exact(o,['verified','kind']))return false;
+  if(r.state==='completed')return exact(r,['action','state','interface','address','observation'])&&validAddress(r.address)&&o.verified===true&&o.kind==='settled_context'&&!r.interface.transitioning;
+  return r.state==='context_requested'&&exact(r,['action','state','interface','observation'])&&o.verified===false&&o.kind==='context_pending';
+ }
+ if(a.mode==='address_workflow'||a.mode==='address'&&a.operation==='go'){
+  const o=r.observation;
+  if(!exact(r,['action','state','navigation_requested','committed_chars','interface','observation'])||r.navigation_requested!==true||!Number.isInteger(r.committed_chars)||r.committed_chars<0||r.committed_chars>2048||!validInterface(r.interface)||!exact(o,['verified','kind','target_matches','interface_preserved'])||!['verified','target_matches','interface_preserved'].every(k=>typeof o[k]==='boolean'))return false;
+  const complete=o.verified&&o.target_matches&&o.interface_preserved;
+  if(complete)return r.state==='completed'&&o.kind==='navigation_committed';
+  return r.state==='navigation_requested'&&['navigation_pending','unexpected_redirect','tab_or_browser_changed','interface_unconfirmed','navigation_unconfirmed'].includes(o.kind);
+ }
  if(a.mode==='address'){
   if(r.state!=='completed')return false;
-  if(a.operation==='read'){const x=r.address;return exact(r,['action','state','address'])&&typeof x?.editing==='boolean'&&typeof x?.redacted==='boolean'&&(x.redacted?exact(x,['editing','redacted']):exact(x,['editing','redacted','text'])&&typeof x.text==='string'&&x.text.length<=2048);}
+  if(a.operation==='read'){const x=r.address;return exact(r,['action','state','address'])&&validAddress(x);}
   if(a.operation==='copy')return exact(r,['action','state','copied_chars'])&&Number.isInteger(r.copied_chars)&&r.copied_chars>=1&&r.copied_chars<=2048;
   return exact(r,['action','state','edited_chars','navigation_requested'])&&r.navigation_requested===false&&Number.isInteger(r.edited_chars)&&r.edited_chars>=0&&r.edited_chars<=2048;
  }
- if(a.mode==='state'){const i=r.interface;return exact(r,['action','state','interface'])&&r.state==='completed'&&exact(i,['chrome_visible','transitioning','media_fullscreen','page_visible','panels'])&&['chrome_visible','transitioning','media_fullscreen','page_visible'].every(k=>typeof i[k]==='boolean')&&Array.isArray(i.panels)&&i.panels.length<=15&&new Set(i.panels).size===i.panels.length&&i.panels.every(k=>['settings','site','bookmarks','downloads','download_screen','history','send','videos','tab_menu','popup_menu','find','player','video_choice','cursor_menu','tab_drawer'].includes(k));}
+ if(a.mode==='state'){const i=r.interface;return exact(r,['action','state','interface'])&&r.state==='completed'&&validInterface(i);}
  if(a.mode==='open'||a.mode==='close')return exact(r,['action','state','target'])&&r.state==='menu_requested'&&r.target===a.target;
  if(a.mode==='apply')return exact(r,['action','state','applied'])&&r.state==='completed'&&validApplied(r.applied,a.changes,true);
  if(a.mode==='read')return exact(r,['action','state','groups'])&&r.state==='completed'&&Array.isArray(r.groups)&&r.groups.length<=7&&new Set(r.groups.map(g=>g.group)).size===r.groups.length&&r.groups.every(g=>exact(g,['group','rows'])&&groups.includes(g.group)&&(a.group==='ALL'||a.group===g.group)&&Array.isArray(g.rows)&&g.rows.length<=100&&g.rows.every(validRow));

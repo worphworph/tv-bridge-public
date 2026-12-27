@@ -206,6 +206,104 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
     }
     const makeId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
     const documentId=makeId();
+    // One bounded semantic layout snapshot, using the same live document and
+    // element handles as inspect. Coordinates are CSS pixels relative to the
+    // current viewport, not guessed from DOM order or screen pixels.
+    const layoutTags=new Set(["main","nav","aside","header","footer","section","article","form","fieldset","details","dialog","ul","ol","li","table","tr","h1","h2","h3","h4","h5","h6"]);
+    const layoutRoles=new Set(["main","navigation","complementary","banner","contentinfo","region","article","form","group","list","listitem","menu","menubar","listbox","tablist","toolbar","dialog","alertdialog","heading","row","table"]);
+    function layoutKind(el){
+        const tag=el.tagName?.toLowerCase()||"",role=el.getAttribute?.("role")||"";
+        if(layoutRoles.has(role))return role;
+        if(layoutTags.has(tag))return tag;
+        // Many sites use generic containers rather than HTML landmarks.
+        // Recognize a locally headed group without relying on site-specific selectors.
+        if(tag==="div"){
+            const children=el.children;
+            for(let i=0;i<Math.min(children?.length||0,8);i++)
+                if(/^h[1-6]$/i.test(children[i].tagName||"")||children[i].getAttribute?.("role")==="heading")return "group";
+        }
+        return null;
+    }
+    function layoutRect(r){
+        return r?[r.left,r.top,r.width,r.height].map(v=>Math.round(v)):null;
+    }
+    function layoutName(el,kind){
+        const explicit=el.getAttribute("aria-label")||labelledBy(el)||el.getAttribute("title");
+        if(explicit)return clean(explicit,100);
+        if(/^h[1-6]$/.test(kind)||kind==="heading")return clean(el.innerText||el.textContent,100);
+        // Direct heading/legend describes a section without reading all of its contents.
+        const children=el.children;
+        for(let i=0;i<Math.min(children?.length||0,12);i++){
+            const child=children[i],tag=child.tagName?.toLowerCase()||"";
+            if((/^h[1-6]$/.test(tag)||tag==="legend"||tag==="summary"||child.getAttribute?.("role")==="heading")&&visible(child,false))
+                return clean(child.innerText||child.textContent,100);
+        }
+        // Common article headers nest their heading one level deeper.
+        for(let i=0;i<Math.min(children?.length||0,12);i++){
+            const child=children[i];
+            if(child.tagName?.toLowerCase()!=="header")continue;
+            for(let j=0;j<Math.min(child.children?.length||0,12);j++){
+                const h=child.children[j];
+                if(/^h[1-6]$/i.test(h.tagName||"")&&visible(h,false))return clean(h.innerText||h.textContent,100);
+            }
+        }
+        return "";
+    }
+    function documentLayout(root,elements,refs,target){
+        const nodes=[],known=new Map(),controls=new Map(),start=performance.now();
+        let limited=false,scanned=0;
+        function region(el){
+            if(!el||el===document.body)return null;
+            if(known.has(el))return known.get(el);
+            const stack=[];
+            let node=el,parent=null;
+            for(let depth=0;node&&node!==document.body&&depth<48;node=composedParent(node),depth++){
+                if(known.has(node)){parent=known.get(node);break;}
+                const kind=layoutKind(node);
+                if(kind)stack.push([node,kind]);
+                if(node===root)break;
+            }
+            for(let i=stack.length-1;i>=0;i--){
+                const [item,kind]=stack[i];
+                if(nodes.length>=48||performance.now()-start>65){limited=true;break;}
+                const id=nodes.length+1;
+                const row={id,parent,kind,label:layoutName(item,kind),rect:layoutRect(geometry(item))};
+                if(/^h[1-6]$/.test(kind))row.level=Number(kind[1]);
+                nodes.push(row);known.set(item,id);parent=id;
+            }
+            return parent;
+        }
+        // Map returned actionable references first, so a large navigation menu
+        // cannot starve the context of controls already in the snapshot.
+        for(const row of elements){
+            const el=refs.get(row.id)?.el;
+            if(!el)continue;
+            controls.set(el,row);
+            row.rect=layoutRect(geometry(el));
+            const parent=region(el);
+            if(parent!==null)row.region_id=parent;
+            if(row.fill||row.select||row.check){
+                row.required=!!el.required||el.getAttribute("aria-required")==="true";
+                row.invalid=el.getAttribute("aria-invalid")==="true"||el.validity?.valid===false;
+            }
+        }
+        // Independent budget: include visible headings and content regions
+        // even after the interactive scan reaches its 24-control limit.
+        if(!target){
+            const scan=openWalker(root);
+            while(scan.nextNode()){
+                if(++scanned>8000||performance.now()-start>65){limited=true;break;}
+                const el=scan.currentNode,control=controls.get(el);
+                if(control)control.dom_order=scanned;
+                if(known.has(el)){nodes[known.get(el)-1].dom_order=scanned;continue;}
+                const kind=layoutKind(el);
+                if(!kind||!visible(el,true))continue;
+                const id=region(el);
+                if(known.has(el)&&id!==null)nodes[id-1].dom_order=scanned;
+            }
+        }
+        return {coordinate_space:"viewport_css_pixels",viewport:[innerWidth,innerHeight],scroll:[window.scrollX||0,window.scrollY||0],nodes,limited,scanned:Math.min(scanned,8000)};
+    }
     function inspect(req,target=null){
         if(!document.body)throw Error("document_not_ready");
         const max=Math.min(6000,Math.max(100,Number(req.max_chars)||4000));
@@ -275,6 +373,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         const snapshot_id=makeId();
         snapshot={id:snapshot_id,url:location.href,body:document.body,until:Date.now()+60000,refs};
         const out={snapshot_id,document_id:documentId,url:location.href.slice(0,2048),url_truncated:location.href.length>2048,title:clean(document.title,200),text:parts.join("\n").slice(0,max),truncated,elements,element_scan:{scope:modal?'active_dialog':'viewport',scanned:Math.min(candidates,8000),offscreen,obscured,unknown_hit:unknownHit,limited:elementTruncated}};
+        out.layout=documentLayout(modal||document.body,elements,refs,target);
         if(controlsOnly){delete out.text;delete out.truncated;}
         if(stateOnly){
             out.ready=document.readyState!=="loading";
@@ -330,6 +429,12 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         const encoder=new TextEncoder();
         while(encoder.encode(JSON.stringify(out)).length>27000&&out.text?.length>0){
             out.text=out.text.slice(0,Math.floor(out.text.length*0.8));out.truncated=true;
+        }
+        // Keep actionable handles first. Removing trailing structure never
+        // leaves a dangling reference in a returned control.
+        while(encoder.encode(JSON.stringify(out)).length>27000&&out.layout.nodes.length){
+            const removed=out.layout.nodes.pop().id;out.layout.limited=true;
+            for(const row of out.elements)if(row.region_id===removed)delete row.region_id;
         }
         // Options can be large in aggregate; drop trailing elements with their refs,
         // never issue a handle for an element omitted from the reply.

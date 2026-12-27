@@ -792,7 +792,7 @@ def apply(root, here=None):
 
     controller_test=tests/'browser/BrowserControllerTabsTest.kt'
     replace(controller_test, '''    @Test
-    fun closingCurrentTabSelectsTheOneTakingItsPlace() {''','''    @Test
+    fun selectionIsStoredWhenTheTabChanges()''','''    @Test
     fun generatedNonHomeAdaptiveRgbStaysWithLiveThumbnailOnly() {
         val url = com.phlox.tvwebbrowser.BridgeGeneratedPreview.render("Preview","<body style='background:#123456'>test</body>")
         val (tab) = open(url)
@@ -819,4 +819,4 @@ def apply(root, here=None):
     }
 
     @Test
-    fun closingCurrentTabSelectsTheOneTakingItsPlace() {''')
+    fun selectionIsStoredWhenTheTabChanges()''')

@@ -1248,7 +1248,9 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         return out;
     }
     function describedZoom(req,viewport,modal){
-        if(req.expected_document_id!==documentId)return {error:"page_changed"};
+        // A fresh URL-guarded described search binds to this exact document
+        // in its first probe; every later probe carries its returned ID.
+        if(req.expected_document_id!==undefined&&req.expected_document_id!==documentId)return {error:"page_changed"};
         const raw=req.query,role=req.role,position=req.position;
         if(role!==undefined&&!Object.hasOwn(describedSelectors,role)||position!==undefined&&!["left","right","top","bottom"].includes(position)||
             raw!==undefined&&(typeof raw!=="string"||raw.length<2||raw.length>300||raw!==raw.trim()||/[\u0000-\u001f\u007f]/.test(raw))||

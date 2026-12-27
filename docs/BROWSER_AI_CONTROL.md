@@ -209,3 +209,21 @@ Android identity when User-Agent is Auto. Mobile, Tablet, Desktop and their
 stored numeric values remain unchanged; explicit global User-Agent choices
 remain separate. A site can still choose an Android-responsive layout.
 Protocol 21 and older clients cannot request the fourth mode.
+
+
+### Single-call native scenarios (protocol 22)
+
+- `native.ui {mode:"address_workflow",operation:"set",expected_url:"<exact current page>",text:"<new URL>",open_main:true}`:
+  verifies the actual current page, opens/settles chrome if requested, resolves
+  the target, commits on the same logical tab and observes the result.
+  A locally active draft is not overwritten by the URL guard. The exact
+  `expected_address` variant remains available, with optional `open_main`;
+  it preserves its existing user navigation preference. No extra context call.
+- `page.zoom_fit {target:"described",expected_url:"<exact current page>",role:"image",query:"<caption>"}`:
+  binds the first native probe to the actual document, then verifies the same
+  object and document after zoom; no prior snapshot needed. A document_handle
+  remains an alternative. Region/element numeric IDs still require their
+  returned snapshot and handle.
+- Existing `tabs.open_state`, `page.open_state`, `page.locate` with
+  return_state and `page.workflow` already group the relevant ready/verify
+  observation. Use those rather than separate open/read or click/read calls.

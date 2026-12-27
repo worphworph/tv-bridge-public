@@ -417,18 +417,23 @@
         if(BridgeConfig.read(this@MainActivity)?.browserAiControl!=true)return reject("browser_ai_control_disabled")
         val args=step.optJSONObject("args")?:return reject("invalid_args")
         val target=args.optString("target","auto")
-        val exact=target in setOf("region","element","described")
+        val described=target=="described"
+        val exact=target in setOf("region","element")||described&&args.has("document_handle")
         val tab=controller.currentTab.value?:return reject("no_active_tab")
-        val selected=if(exact){
-            val bound=bridgeDocumentTarget
-            if(bound==null||bound.handle!=args.optString("document_handle")||bound.tab!==tab||bound.url!=tab.url||
-                android.os.SystemClock.elapsedRealtime()>=bound.until)return reject("page_changed")
-            val result=org.json.JSONObject().put("expected_document_id",bound.documentId)
-            if(target=="described"){
+        val selected=if(exact||described){
+            val result=org.json.JSONObject()
+            if(exact){
+                val bound=bridgeDocumentTarget
+                if(bound==null||bound.handle!=args.optString("document_handle")||bound.tab!==tab||bound.url!=tab.url||
+                    android.os.SystemClock.elapsedRealtime()>=bound.until)return reject("page_changed")
+                result.put("expected_document_id",bound.documentId)
+            }
+            if(described){
                 val query=args.opt("query")
                 val role=args.opt("role")
                 val position=args.opt("position")
-                if(args.keys().asSequence().any { it !in setOf("target","document_handle","query","role","position") }||
+                if(args.keys().asSequence().any { it !in setOf("target",if(exact)"document_handle"else "expected_url","query","role","position") }||
+                    !args.has(if(exact)"document_handle"else "expected_url")||
                     query!=null&&(query !is String||query.length !in 2..300||query!=query.trim()||query.any { it.code<32||it.code==127 })||
                     role!=null&&role !in setOf("image","figure","heading","paragraph","section","article","main","header","footer","table","aside","nav","form","group","control","block")||
                     position!=null&&position !in setOf("left","right","top","bottom")||
@@ -449,6 +454,10 @@
             null
         }
         val expected=if(exact)tab.url else args.optString("expected_url")
+        if(described&&!exact){
+            val alias=if(BridgeGeneratedPage.isPage(tab.url))BridgeGeneratedPage.publicUrl(tab.url) else null
+            if(!BridgeNativeAddressPolicy.currentGuard(expected,tab.url,alias))return reject("page_changed")
+        }
         if(expected!=tab.url&&expected!=BridgeGeneratedPage.publicUrl(tab.url))return reject("page_changed")
         if(BridgeGeneratedPage.isPage(tab.url)&&!com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(tab.url))return reject("generated_page_isolated")
         if(!tab.isWebEngineCreated)return reject("document_unavailable")

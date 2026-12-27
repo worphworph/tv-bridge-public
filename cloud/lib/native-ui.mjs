@@ -17,6 +17,20 @@ export function validateNativeUiArgs(a){
  if(a.mode==='address'||a.mode==='address_workflow'){
   if(a.mode==='address'&&['read','copy'].includes(a.operation))return exact(a,['mode','operation']);
   if(a.mode==='address'&&a.operation==='go')return exact(a,['mode','operation','expected_address']);
+  if(a.mode==='address_workflow'){
+   const byUrl=Object.hasOwn(a,'expected_url'),byAddress=Object.hasOwn(a,'expected_address'),opened=Object.hasOwn(a,'open_main');
+   if(byUrl===byAddress||opened&&typeof a.open_main!=='boolean'||byUrl&&a.operation!=='set')return false;
+   if(byUrl){
+    if(typeof a.expected_url!=='string'||a.expected_url!==a.expected_url.trim()||/[\x00-\x20\x7f]/.test(a.expected_url))return false;
+    if(!/^about:blank(?:#tvbridge-[a-f0-9]{24})?$/.test(a.expected_url)){
+     try{const u=new URL(a.expected_url);if(!['http:','https:'].includes(u.protocol)||!u.hostname||u.username||u.password)return false;}catch{return false;}
+    }
+   }
+   const fields=['mode','operation',byUrl?'expected_url':'expected_address','text',...(opened?['open_main']:[])];
+   if(a.operation==='set')return exact(a,fields)&&typeof a.text==='string'&&a.text.length<=2048;
+   if(a.operation==='replace')return exact(a,[...fields,'start','end'])&&a.start<=a.end&&a.end<=a.expected_address.length&&a.expected_address.length-a.end+a.start+a.text.length<=2048;
+   return false;
+  }
   if(a.operation==='set')return exact(a,['mode','operation','expected_address','text'])&&a.text.length<=2048;
   if(a.operation==='replace')return exact(a,['mode','operation','expected_address','text','start','end'])&&a.start<=a.end&&a.end<=a.expected_address.length&&a.expected_address.length-a.end+a.start+a.text.length<=2048;
   return false;
@@ -78,6 +92,8 @@ export function validNativeUiReceipt(step,result){
  }
  if(a.mode==='address_workflow'||a.mode==='address'&&a.operation==='go'){
   const o=r.observation;
+  if(a.mode==='address_workflow'&&a.open_main===true&&r.state==='context_requested')
+   return exact(r,['action','state','navigation_requested','interface','observation'])&&r.navigation_requested===false&&validInterface(r.interface)&&exact(o,['verified','kind'])&&o.verified===false&&o.kind==='context_pending';
   if(!exact(r,['action','state','navigation_requested','committed_chars','interface','observation'])||r.navigation_requested!==true||!Number.isInteger(r.committed_chars)||r.committed_chars<0||r.committed_chars>2048||!validInterface(r.interface)||!exact(o,['verified','kind','target_matches','interface_preserved'])||!['verified','target_matches','interface_preserved'].every(k=>typeof o[k]==='boolean'))return false;
   const complete=o.verified&&o.target_matches&&o.interface_preserved;
   if(complete)return r.state==='completed'&&o.kind==='navigation_committed';

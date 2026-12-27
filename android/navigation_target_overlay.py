@@ -43,8 +43,12 @@ def apply(root: Path, here: Path):
     override val homePageLinksMode: Config.HomePageLinksMode get() = settingsModel.homePageLinksMode''')
     edit(pkg/'BrowserShell.kt', '        fun navigate(url: String)\n', '''        fun navigate(url: String)
         fun navigateUser(url: String) = navigate(url)
+        fun bridgeNavigateCurrent(url: String): Boolean = false
 ''')
-    edit(pkg/'MainActivity.kt', '    override fun search(text: String) {', '''    override fun navigateUser(url: String) {
+    edit(pkg/'MainActivity.kt', '    override fun search(text: String) {', '''    override fun bridgeNavigateCurrent(url: String): Boolean =
+        controller.bridgeNavigateCurrent(url)
+
+    override fun navigateUser(url: String) {
         if (controller.currentTab.value == null) openInNewTab(url, 0)
         else {
             val previous = controller.currentTab.value
@@ -165,24 +169,28 @@ def apply(root: Path, here: Path):
         when (target) {
             com.phlox.tvwebbrowser.activity.main.BridgeNavigationTarget.DEFAULT -> navigate(url)
             com.phlox.tvwebbrowser.activity.main.BridgeNavigationTarget.NEW -> openInNewTabAfterCurrent(url, true)
-            com.phlox.tvwebbrowser.activity.main.BridgeNavigationTarget.CURRENT -> {
-                if (openedInApp(url)) return
-                val tab = currentTab.value
-                val resolved = HomePageUrl.resolve(url, config)
-                if (tab != null && bridgeGenerated(tab.url) != bridgeGenerated(resolved)) {
-                    val source = boundarySegment(tab)
-                    val destination = BrowserTab.BridgeHistorySegment(resolved,
-                        com.phlox.tvwebbrowser.BridgeGeneratedPreview.title(resolved) ?: "", null)
-                    if (replaceBoundaryEngine(tab, destination)) {
-                        tab.bridgeRecordBoundary(source)
-                        publishState()
-                    }
-                } else {
-                    tab?.bridgeClearBoundaryForward()
-                    navigate(url)
-                }
-            }
+            com.phlox.tvwebbrowser.activity.main.BridgeNavigationTarget.CURRENT -> if(currentTab.value==null) navigate(url) else { bridgeNavigateCurrent(url) }
         }
+    }
+
+    /** Reuse the same secure generated/ordinary boundary path, without changing
+     * the user's default navigation preference or opening an extra tab. */
+    internal fun bridgeNavigateCurrent(url: String): Boolean {
+        if (openedInApp(url)) return false
+        val tab = currentTab.value ?: return false
+        val resolved = HomePageUrl.resolve(url, config)
+        if (bridgeGenerated(tab.url) != bridgeGenerated(resolved)) {
+            val source = boundarySegment(tab)
+            val destination = BrowserTab.BridgeHistorySegment(resolved,
+                com.phlox.tvwebbrowser.BridgeGeneratedPreview.title(resolved) ?: "", null)
+            if (!replaceBoundaryEngine(tab, destination)) return false
+            tab.bridgeRecordBoundary(source)
+            publishState()
+        } else {
+            tab.bridgeClearBoundaryForward()
+            navigate(url)
+        }
+        return currentTab.value===tab
     }
 
     private fun bridgeGenerated(url: String) =

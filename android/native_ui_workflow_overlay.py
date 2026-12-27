@@ -11,14 +11,18 @@ def apply(root,here):
     bar=base/'view/ActionBar.kt'
     bar.write_text(once(bar.read_text(),'    fun isEditingAddress(): Boolean = editing','''    /** Commit only the exact displayed draft. A hidden bar does not need to
      * be opened just to perform an atomic address edit+Go. Manual submit unchanged. */
-    internal fun bridgeAiCommitAddress(expected:String,committed:String):Boolean {
+    internal fun bridgeAiCommitAddress(expected:String,committed:String,forceEdit:Boolean=false):Boolean {
         if(bridgeAiAddressDraft()!=expected||committed.isBlank()||
             committed.length>BridgeDisplayText.ADDRESS_EDITOR_LIMIT||committed.any{it.isISOControl()})return false
         val original=if(editing)rawAddressBeforeEditing else rawAddress
         val unchanged=!editing||expected==textBeforeEditing
         if(unchanged&&committed==expected&&(BridgeDisplayText.isPrivateAddress(original)||
             original.length>BridgeDisplayText.ADDRESS_EDITOR_LIMIT))return false
-        if(editing){
+        if(forceEdit&&!editing&&committed!=expected){
+            if(bridgeAiEditAddress(expected,0,expected.length,committed)==null)return false
+            if(vb.etUrl.text.toString()!=committed)return false
+            stopEditing(submitted=true)
+        }else if(editing){
             if(committed!=expected&&bridgeAiEditAddress(expected,0,expected.length,committed)==null)return false
             if(vb.etUrl.text.toString()!=committed)return false
             // Do not call onUrlInputDone: it always hides the bar. The grouped
@@ -117,49 +121,77 @@ def apply(root,here):
         val mode=args.optString("mode")
         val op=args.optString("operation")
         val keys=args.keys().asSequence().toSet()
+        val urlGuard=mode=="address_workflow"&&args.has("expected_url")
+        val openRequested=mode=="address_workflow"&&args.has("open_main")
         val wanted=when{
             mode=="address"&&op=="go" -> setOf("mode","operation","expected_address")
-            mode=="address_workflow"&&op=="set" -> setOf("mode","operation","expected_address","text")
-            mode=="address_workflow"&&op=="replace" -> setOf("mode","operation","expected_address","text","start","end")
+            mode=="address_workflow"&&op=="set" -> setOf("mode","operation",if(urlGuard)"expected_url" else "expected_address","text")
+            mode=="address_workflow"&&op=="replace"&&!urlGuard -> setOf("mode","operation","expected_address","text","start","end")
             else -> return BrowserAiControl.rejection("invalid_operation")
-        }
-        if(keys!=wanted||args.opt("expected_address") !is String||
-            op!="go"&&args.opt("text") !is String)return BrowserAiControl.rejection("invalid_args")
+        }+if(openRequested)setOf("open_main")else emptySet()
+        if(keys!=wanted||args.opt(if(urlGuard)"expected_url"else "expected_address") !is String||
+            op!="go"&&args.opt("text") !is String||openRequested&&args.opt("open_main") !is Boolean)
+            return BrowserAiControl.rejection("invalid_args")
         val initial=bridgeScenarioAwaitInterface(owner,null,deadline)?:return BrowserAiControl.rejection("interface_unavailable")
         if(owner.loading||initial.optJSONArray("panels")?.length()!=0||
             homeImeVisible()&&!vb.vActionBar.isEditingAddress())
             return BrowserAiControl.rejection("close_menu_first")
-        val expected=args.getString("expected_address")
+        val originalUrl=owner.url
+        val originalEpoch=owner.bridgeAdaptiveDocumentEpoch
+        val originalEngine=owner.bridgeEngineRevision
+        fun pageUnchanged()=bridgeScenarioAllowed(owner,deadline)&&!owner.loading&&owner.url==originalUrl&&
+            owner.bridgeAdaptiveDocumentEpoch==originalEpoch&&owner.bridgeEngineRevision==originalEngine
+        if(urlGuard){
+            val alias=if(BridgeGeneratedPage.isPage(originalUrl)) BridgeGeneratedPage.publicUrl(originalUrl) else null
+            if(!BridgeNativeAddressPolicy.currentGuard(args.getString("expected_url"),originalUrl,alias)||
+                vb.vActionBar.isEditingAddress()||homeImeVisible())return BrowserAiControl.rejection("address_changed")
+        }
+        // Resolve a validated target before exposing or changing any UI.
         val before=vb.vActionBar.bridgeAiAddressDraft()
+        val expected=if(urlGuard)before else args.getString("expected_address")
         if(before!=expected)return BrowserAiControl.rejection("address_changed")
         val start=if(op=="replace")(args.opt("start") as? Number)?.let{n->n.toInt().takeIf{it.toDouble()==n.toDouble()}} else null
         val end=if(op=="replace")(args.opt("end") as? Number)?.let{n->n.toInt().takeIf{it.toDouble()==n.toDouble()}} else null
         val draft=BridgeNativeAddressPolicy.draft(before,expected,op,
             if(op=="go")null else args.getString("text"),start,end)?:return BrowserAiControl.rejection("invalid_args")
-        // Same resolver/configuration as the real address Go, but no invisible
-        // inline suggestion or arbitrary external Android intent may substitute.
         val target=com.phlox.tvwebbrowser.browser.UrlInputResolver.resolve(draft,AppContext.provideConfig().searchEngineURL.value)
             ?.takeIf{it.length<=BridgeNativeAddressPolicy.LIMIT&&com.phlox.tvwebbrowser.BridgeGeneratedPreview.isWebUrl(it)}
             ?:return BrowserAiControl.rejection("invalid_navigation_target")
-        val originalUrl=owner.url
-        val originalEpoch=owner.bridgeAdaptiveDocumentEpoch
-        val originalEngine=owner.bridgeEngineRevision
-        val visible=initial.optBoolean("chrome_visible")
-        if(!bridgeScenarioAllowed(owner,deadline)||owner.loading||owner.url!=originalUrl||
-            !vb.vActionBar.bridgeAiCommitAddress(expected,draft))return BrowserAiControl.rejection("address_changed")
+        val open=args.optBoolean("open_main",false)&&!initial.optBoolean("chrome_visible")
+        val visible=open||initial.optBoolean("chrome_visible")
         var observed=initial
+        fun pendingContext()=org.json.JSONObject().put("state","context_requested")
+            .put("navigation_requested",false).put("interface",bridgeScenarioInterface()?:observed)
+            .put("observation",org.json.JSONObject().put("verified",false).put("kind","context_pending"))
+        fun rejectBeforeCommit(reason:String)=if(open||args.optBoolean("open_main",false)&&visible)pendingContext() else BrowserAiControl.rejection(reason)
+        if(!pageUnchanged())return BrowserAiControl.rejection("address_changed")
+        if(open){
+            if(homeImeVisible())return BrowserAiControl.rejection("close_menu_first")
+            showMenuOverlay()
+            observed=bridgeScenarioAwaitInterface(owner,true,deadline)?:return pendingContext()
+        }
+        // On the URL-guarded whole-address set, the locally settled draft is
+        // authoritative; never overwrite a user's editing session.
+        if(!pageUnchanged()||urlGuard&&(vb.vActionBar.isEditingAddress()||homeImeVisible()))
+            return rejectBeforeCommit("address_changed")
+        val settledDraft=vb.vActionBar.bridgeAiAddressDraft()
+        val commitExpected=if(urlGuard)settledDraft else expected
+        if(settledDraft!=commitExpected||!vb.vActionBar.bridgeAiCommitAddress(commitExpected,draft,forceEdit=args.optBoolean("open_main",false)&&visible))
+            return rejectBeforeCommit("address_changed")
         fun receipt(verified:Boolean,kind:String,matches:Boolean,preserved:Boolean)=org.json.JSONObject()
             .put("state",if(verified)"completed" else "navigation_requested").put("navigation_requested",true)
             .put("committed_chars",draft.length).put("interface",observed)
             .put("observation",org.json.JSONObject().put("verified",verified).put("kind",kind)
                 .put("target_matches",matches).put("interface_preserved",preserved))
         try {
-            host.navigateUser(target)
-            // Respect the user's existing current/new-tab policy. A native
+            if(urlGuard){
+                if(!host.bridgeNavigateCurrent(target))return receipt(false,"navigation_unconfirmed",false,false)
+            }else host.navigateUser(target)
+            // Legacy exact-address workflow respects the configured policy. A native
             // generated/ordinary boundary may legitimately select a new tab.
             val destination=controller.currentTab.value?:return receipt(false,"navigation_unconfirmed",false,false)
             if(!bridgeScenarioAllowed(destination,deadline))return receipt(false,"tab_or_browser_changed",false,false)
-            if(destination!==owner&&!BridgeNativeAddressPolicy.sameUrl(target,destination.url))
+            if(destination!==owner&&(urlGuard||!BridgeNativeAddressPolicy.sameUrl(target,destination.url)))
                 return receipt(false,"tab_or_browser_changed",false,false)
             // Restore only the entry mode, once; never repeatedly reopen after a
             // user has independently moved focus during observation.

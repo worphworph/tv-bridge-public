@@ -12,6 +12,17 @@ class BridgeNativeAddressPolicyTest {
         assertNull(BridgeNativeAddressPolicy.draft("a","a","set","\n"))
         assertEquals("hello world",BridgeNativeAddressPolicy.draft("old","old","set","hello world"))
     }
+    @Test fun exactCurrentPageGuardRejectsUnknownDraftOrTruncatedPublicUrl() {
+        val url="https://example.org/path"
+        assertTrue(BridgeNativeAddressPolicy.currentGuard(url,url,null))
+        assertFalse(BridgeNativeAddressPolicy.currentGuard(url,url+"/",null))
+        assertFalse(BridgeNativeAddressPolicy.currentGuard("https://u:p@example.org/","https://u:p@example.org/",null))
+        assertTrue(BridgeNativeAddressPolicy.currentGuard("about:blank","about:blank",null))
+        val alias="about:blank#tvbridge-"+"a".repeat(24)
+        assertTrue(BridgeNativeAddressPolicy.currentGuard(alias,"data:text/html,private",alias))
+        assertFalse(BridgeNativeAddressPolicy.currentGuard(alias,"data:text/html,private",null))
+        assertFalse(BridgeNativeAddressPolicy.currentGuard(alias,"data:text/html,other","about:blank#tvbridge-"+"b".repeat(24)))
+    }
     @Test fun urlObservationAllowsOnlyBrowserNormalizationNotOtherDestinations() {
         assertTrue(BridgeNativeAddressPolicy.sameUrl("https://EXAMPLE.org","https://example.org/"))
         assertTrue(BridgeNativeAddressPolicy.sameUrl("https://example.org:443/a","https://example.org/a"))

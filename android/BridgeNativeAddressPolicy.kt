@@ -31,6 +31,13 @@ internal object BridgeNativeAddressPolicy {
         HttpIdentity(scheme,u.host.lowercase(Locale.ROOT),if(u.port>=0)u.port else if(scheme=="https")443 else 80,
             u.rawPath?.takeIf { it.isNotEmpty() } ?: "/",u.rawQuery,u.rawFragment)
     }.getOrNull()
+    /** URL alternative protects the actual selected document, never an
+     * unobserved editor draft or a truncated public display string. */
+    fun currentGuard(expected:String,actual:String,generatedAlias:String?):Boolean {
+        if(!safe(expected))return false
+        if(expected==actual&&(identity(expected)!=null||expected=="about:blank"))return true
+        return generatedAlias!=null&&expected==generatedAlias&&Regex("about:blank#tvbridge-[a-f0-9]{24}").matches(expected)
+    }
     fun sameUrl(expected:String,actual:String?):Boolean {
         val a=identity(expected) ?: return false
         return actual!=null&&a==identity(actual)

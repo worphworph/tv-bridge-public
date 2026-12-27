@@ -212,3 +212,13 @@ test('visible sticky navigation is accepted with anchored geometry, offscreen an
  nav.box=f.rect(900,24,196,434);
  assert.equal(f.call(args).error,'zoom_region_unavailable');
 });
+
+test('URL-guarded first described probe binds actual document without prior state snapshot',()=>{
+ const f=setup();f.document.documentElement.scrollHeight=f.document.body.scrollHeight=5000;
+ f.addPicture('Exact caption','Different alt',3000);
+ const r=f.call({zoom_target:'described',role:'image',query:'Exact caption'});
+ assert.equal(r.region_kind,'image');
+ assert.match(r.document_id,/^[a-f0-9]{32}$/);
+ assert.equal(f.call({zoom_token:r.zoom_token,expected_document_id:'a'.repeat(32)}).error,'page_changed');
+ assert.equal(f.call({zoom_token:r.zoom_token,expected_document_id:r.document_id}).region_kind,'image');
+});

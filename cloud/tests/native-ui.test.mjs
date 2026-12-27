@@ -151,3 +151,19 @@ test('fourth desktop Android site view is opt-in and requires protocol 22',()=>{
  assert.deepEqual(modern,['DESKTOP','MOBILE','TABLET','DESKTOP_ANDROID']);
  assert.deepEqual(capabilitiesFor(22).find(x=>x.action==='page.site_view').args.properties.mode.enum,['mobile','tablet','desktop','desktop_android']);
 });
+
+test('one-call address workflow uses exact source URL and optionally opens chrome, gated on protocol 22',()=>{
+ const s=step({mode:'address_workflow',operation:'set',expected_url:'https://example.com/',text:'https://example.org/',open_main:true});
+ assert.deepEqual(validateSteps([s]),[s]);
+ assert.equal(supportedStep(s,21),false);assert.equal(supportedStep(s,22),true);
+ const prior=step({mode:'address_workflow',operation:'set',expected_address:'',text:'https://example.org/'});
+ assert.equal(supportedStep(prior,21),true);
+ assert.equal(supportedStep({...prior,args:{...prior.args,open_main:true}},21),false);
+ for(const args of [{...s.args,expected_address:''},{...s.args,expected_url:'javascript:alert(1)'},{...s.args,expected_url:'https://u:p@example.com/'},{...s.args,operation:'replace',start:0,end:2},{...s.args,open_main:'yes'}])
+  assert.throws(()=>validateSteps([step(args)]));
+ const pending={results:[{action:'native.ui',state:'context_requested',navigation_requested:false,interface:{chrome_visible:true,transitioning:true,media_fullscreen:false,page_visible:true,panels:[]},observation:{verified:false,kind:'context_pending'}}],remaining_steps:0,stop_reason:'finished'};
+ assert.equal(validProtocol15Receipt(s,pending),true);
+ assert.equal(validProtocol15Receipt(prior,pending),false);
+ const incorrect=structuredClone(pending);incorrect.results[0].navigation_requested=true;
+ assert.equal(validProtocol15Receipt(s,incorrect),false);
+});

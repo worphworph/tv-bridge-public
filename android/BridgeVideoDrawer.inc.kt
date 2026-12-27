@@ -318,6 +318,11 @@
         // the pointer leaves the edge, so Back cannot immediately reopen it.
         drawer.edgeVisible(!bridgeDrawerBlocked() && bridgeDrawerVideos.isNotEmpty())
     }
+    private fun bridgeDetectedVideoId(video: PageVideo): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest((bridgeDrawerPage.orEmpty()+"\n"+video.url).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }.take(32)
+
     override fun bridgeVideoPanel(args: org.json.JSONObject): org.json.JSONObject {
         val tab = requireNotNull(controller.currentTab.value)
         require(!policy.kids && !tab.incognito && tab.isWebEngineCreated && !tab.loading &&
@@ -332,6 +337,14 @@
                 bridgeOpenDrawer()
             }
             "close" -> bridgeCloseDrawer(false)
+            "play" -> {
+                require(BridgeRuntime.browserAiControlEnabled())
+                val selected=bridgeDrawerVideos.singleOrNull { bridgeDetectedVideoId(it)==args.getString("video_id") }
+                    ?: error("video_changed")
+                require(!(isPageMedia(selected) && media?.drm == true)) { "video_protected" }
+                bridgeCloseDrawer(false)
+                videosCallback.play(selected)
+            }
             "set_global_auto" -> error("global_auto_removed")
             "set_site_auto" -> {
                 require(bridgeDrawerPrefs().edit().putBoolean(host, args.getString("enabled") == "on").commit()) { "settings_write_failed" }
@@ -345,10 +358,12 @@
         }
         val items = org.json.JSONArray()
         bridgeDrawerVideos.forEach { video ->
-            items.put(org.json.JSONObject().put("kind", video.kind.name)
+            val item=org.json.JSONObject().put("kind", video.kind.name)
                 .put("width", video.width ?: org.json.JSONObject.NULL)
                 .put("height", video.height ?: org.json.JSONObject.NULL)
-                .put("preview_available", !video.bridgePreview.isNullOrEmpty()))
+                .put("preview_available", !video.bridgePreview.isNullOrEmpty())
+            if(BridgeRuntime.browserAiControlEnabled())item.put("video_id",bridgeDetectedVideoId(video))
+            items.put(item)
         }
         return org.json.JSONObject().put("site", host)
             .put("site_auto", bridgeDrawerSiteAuto())

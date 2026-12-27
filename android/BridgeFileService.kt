@@ -54,6 +54,7 @@ internal object BridgeRuntime {
     private fun mediaOnly(): Boolean = !localVisible() && front?.mediaOnly?.invoke() == true
     private var service: BridgeFileService? = null
     private var config: BridgeConfig? = null
+    fun browserAiControlEnabled(): Boolean = config?.browserAiControl == true
 
     fun session(context: Context): BridgeSession =
         session ?: BridgeSession(context.applicationContext).also { session = it }

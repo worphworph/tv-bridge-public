@@ -32,10 +32,10 @@ a = replace(a, '        controller.onActivityResume()\n        askWhoIsWatching(
                 !com.phlox.tvwebbrowser.AppContext.kidsProfile
         }, {
             tabsLoaded && space == BrowserSpace.MAIN && !switchingSpace &&
-                !isFullscreen && hasWindowFocus() && !isFinishing &&\n                !com.phlox.tvwebbrowser.AppContext.kidsProfile
+                !isFullscreen && !(shell.bridgeNativeMediaActive() && BridgeRuntime.browserAiControlEnabled()) && hasWindowFocus() && !isFinishing &&\n                !com.phlox.tvwebbrowser.AppContext.kidsProfile
         }, { url -> navigate(url) }, { command -> executeBridge(command) }, {\n            val action = bridgeAfterAck\n            bridgeAfterAck = null\n            action?.invoke()\n        }, mediaOnly = {
             tabsLoaded && space == BrowserSpace.MAIN && !switchingSpace &&
-                isFullscreen && hasWindowFocus() && !isFinishing &&
+                (isFullscreen || (shell.bridgeNativeMediaActive() && BridgeRuntime.browserAiControlEnabled())) && hasWindowFocus() && !isFinishing &&
                 !com.phlox.tvwebbrowser.AppContext.kidsProfile
         })''')
 a = replace(a, '            if (shell.performAction(action, origin)) return', '''            if (!isFullscreen && space == BrowserSpace.MAIN &&
@@ -335,7 +335,7 @@ wv = replace(wv, '    private var bridgeContextEpoch = 0L', '''    private var b
             if (expected != logical && expected != com.phlox.tvwebbrowser.activity.main.BridgeGeneratedPage.publicUrl(logical))
                 return org.json.JSONObject().put("error", "page_changed")
             if (request.optString("action") !in setOf("state", "ready", "inspect", "controls", "read", "locate",
-                    "click", "fill", "select", "check", "form", "probe_observation"))
+                    "click", "fill", "select", "check", "form", "copy_fragment", "probe_observation"))
                 return org.json.JSONObject().put("error", "document_action_unavailable")
             if (bridgeDocumentPort == null) {
                 bridgeDocumentPort = com.phlox.tvwebbrowser.activity.main.BridgeWebViewDocument(view)
@@ -2199,4 +2199,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     background_thumbnail_overlay.apply(root, here)
     import browser_ai_control_overlay
     browser_ai_control_overlay.apply(root, here)
+    import browser_ai_media_overlay
+    browser_ai_media_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

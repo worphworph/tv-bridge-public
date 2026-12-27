@@ -169,6 +169,41 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(!more)stopReading();
         return out;
     }
+    // Locate an explicitly given visible text fragment, including adjacent inline nodes.
+    // No hidden fields/selection history; bounded scan and exact single match.
+    function copyFragment(req){
+        if(typeof req.text!=="string"||!req.text.trim()||req.text.length>4000||typeof req.select!=="boolean")throw Error("element_not_supported");
+        const needle=req.text.replace(/\s+/g," ").trim();
+        if(!needle)throw Error("element_not_supported");
+        const start=performance.now(),walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+        let buffer="",map=[],count=0,priorBlock=null,complete=false;
+        while(count++<4000&&buffer.length<64000&&performance.now()-start<100){
+            if(!walker.nextNode()){complete=true;break;}
+            const node=walker.currentNode,el=node.parentElement;
+            if(!el||el.closest(excluded)||!visible(el,false)||sensitive(el))continue;
+            const block=el.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,div,section,article");
+            if(priorBlock&&priorBlock!==block&&buffer&&!buffer.endsWith(" ")){buffer+=" ";map.push(null);}
+            priorBlock=block;
+            const raw=String(node.nodeValue||"");
+            for(let i=0;i<raw.length&&buffer.length<64000;i++){
+                const ch=raw[i];
+                if(/\s/.test(ch)){if(buffer&&!buffer.endsWith(" ")){buffer+=" ";map.push({node,offset:i});}}
+                else {buffer+=ch;map.push({node,offset:i});}
+            }
+        }
+        if(!complete)throw Error("search_limited");
+        const at=buffer.indexOf(needle);
+        if(at<0)throw Error("element_not_found");
+        if(buffer.indexOf(needle,at+1)>=0)throw Error("ambiguous_element");
+        if(req.select){
+            const first=map[at],last=map[at+needle.length-1];
+            if(!first||!last||!first.node.isConnected||!last.node.isConnected)throw Error("element_changed");
+            const range=document.createRange();range.setStart(first.node,first.offset);range.setEnd(last.node,last.offset+1);
+            const selection=window.getSelection();if(!selection)throw Error("element_not_supported");
+            selection.removeAllRanges();selection.addRange(range);
+        }
+        return {text:needle,selected:req.select};
+    }
     const makeId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
     const documentId=makeId();
     function inspect(req,target=null){
@@ -806,6 +841,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(req.expected_document_id!==undefined&&req.expected_document_id!==documentId)return {error:"page_changed",error_stage:"document_identity_mismatch",delivery:"not_dispatched"};
         if(req.action==="inspect"||req.action==="controls"||req.action==="state")return inspect(req);
         if(req.action==="read")return readPage(req);
+        if(req.action==="copy_fragment")return copyFragment(req);
         if(req.action==="locate")return locate(req);
         if(req.action==="probe_observation")return probeObservation(req);
         if(req.action==="theme_color")return themeColor();

@@ -475,7 +475,7 @@
             val action = step.getString("action")
             if (!tabsLoaded || space != BrowserSpace.MAIN || switchingSpace ||
                 (!hasWindowFocus() && action !in setOf("page.current", "tabs.list")) || isFinishing || (isFullscreen && action !in
-                    listOf("media.status", "media.play", "media.pause", "media.seek", "media.exit_fullscreen"))) {
+                    listOf("media.status", "media.play", "media.pause", "media.seek", "media.exit_fullscreen","media.configure","media.pip","media.download"))) {
                 stopReason = "browser_unavailable"; break
             }
             val a = org.json.JSONObject(step.optJSONObject("args")?.toString() ?: "{}")
@@ -503,7 +503,7 @@
                     val localDocument = com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(controller.currentTab.value?.url) &&
                         BridgeConfig.read(this@MainActivity)?.browserAiControl == true
                     val documentAction = action in setOf("page.state","page.inspect","page.controls","page.read",
-                        "page.locate","page.click","page.fill","page.select","page.check","page.form")
+                        "page.locate","page.click","page.fill","page.select","page.check","page.form","page.copy")
                     val snippetForm = action == "page.form" && a.optJSONArray("items")?.let { items ->
                         (0 until items.length()).any { items.optJSONObject(it)?.optString("action") == "fill_snippet" }
                     } == true
@@ -982,6 +982,21 @@
                             if (action in listOf("page.locate", "page.form", "page.click", "page.fill", "page.fill_snippet", "page.select", "page.check")) out.put("state", "input_requested")
                         }
                     }
+                    "page.copy" -> {
+                        require(BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
+                        val tab=current()
+                        require(usable(tab)&&!tab.loading&&tab.isWebEngineCreated&&BridgeRuntime.readerAllowed(this@MainActivity))
+                        val original=tab.url
+                        val text=a.getString("text")
+                        require(text.isNotBlank()&&text.length<=4000)
+                        val found=tab.webEngine.bridgeDocument(org.json.JSONObject().put("action","copy_fragment")
+                            .put("expected_url",original).put("text",text).put("select",a.optBoolean("select",false)))
+                        require(!found.has("error")&&usable(tab)&&tab.url==original&&!tab.loading)
+                        val verified=found.getString("text")
+                        require(verified.isNotBlank()&&verified.length<=4000)
+                        copyToClipboard(verified)
+                        out.put("copied_chars",verified.length).put("selected",found.optBoolean("selected"))
+                    }
                     "page.download" -> {
                         require(steps.length() == 1 && policy.downloads && a.has("expected_url"))
                         val tab = current()
@@ -1038,6 +1053,13 @@
                         }
                     }
                     "media.exit_fullscreen" -> {
+                        if(BridgeRuntime.browserAiControlEnabled() && shell.bridgeNativeMediaActive()) {
+                            require(BridgeRuntime.readerAllowed(this@MainActivity)&&!current().incognito&&current().url==a.getString("expected_url"))
+                            val native=shell.bridgeNativeMedia(action,a) ?: error("media_unavailable")
+                            require(native.optBoolean("requested"))
+                            out.put("state","input_requested").put("observation",org.json.JSONObject()
+                                .put("verified",!shell.bridgeNativeMediaActive()).put("kind","native_player_closed"))
+                        } else {
                         require(a.has("expected_url") && isFullscreen)
                         val tab = current()
                         require(!tab.incognito && tab.isWebEngineCreated)
@@ -1049,6 +1071,7 @@
                         require(controller.currentTab.value === tab && tab.url == a.getString("expected_url"))
                         out.put("state", "input_requested").put("observation", org.json.JSONObject()
                             .put("verified", exited).put("kind", "fullscreen_exited"))
+                        }
                     }
                     "video.panel" -> {
                         require(steps.length() == 1)
@@ -1058,12 +1081,43 @@
                             !isFullscreen && !com.phlox.tvwebbrowser.AppContext.kidsProfile &&
                             tvBridge.validPage(tab.url) && !tab.loading) { "page_unavailable" }
                         // Own panel status/close must be reachable even when its DPAD mode is active.
+                        val playDetected=a.optString("operation")=="play"
+                        if(playDetected)require(BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
                         out.put("panel", shell.bridgeVideoPanel(a))
-                            .put("observation", org.json.JSONObject().put("verified", true).put("kind", "panel_state"))
+                            .put("observation", org.json.JSONObject().put("verified", !playDetected).put("kind", "panel_state"))
+                        if(playDetected)out.put("state","input_requested")
                     }
-                    "media.status", "media.play", "media.pause", "media.seek" -> {
+                    "media.status", "media.play", "media.pause", "media.seek", "media.configure", "media.pip", "media.download" -> {
                         require(a.has("expected_url"))
                         val tab = current()
+                        val aiEnabled=BridgeConfig.read(this@MainActivity)?.browserAiControl == true
+                        val extra=action in setOf("media.configure","media.pip","media.download")
+                        if(extra)require(aiEnabled)
+                        if(aiEnabled && shell.bridgeNativeMediaActive()) {
+                            require(BridgeRuntime.readerAllowed(this@MainActivity) && !tab.incognito &&
+                                tab.url==a.getString("expected_url")) { "media_unavailable" }
+                            val native=if(action=="media.pip") {
+                                val currentPlayer=shell.bridgeNativeMedia("media.status",a) ?: error("media_unavailable")
+                                require(currentPlayer.optJSONObject("media")?.optBoolean("pip_available")==true) { "pip_unavailable" }
+                                val expected=tab.url
+                                bridgeAfterAck={
+                                    if(controller.currentTab.value===tab && tab.url==expected && hasWindowFocus() &&
+                                        BridgeRuntime.readerAllowed(this@MainActivity) && shell.bridgeNativeMediaActive())
+                                        lifecycleScope.launch { shell.bridgeNativeMedia(action,a) }
+                                }
+                                org.json.JSONObject().put("requested",true)
+                            } else shell.bridgeNativeMedia(action,a) ?: error("media_unavailable")
+                            if(native.has("error")) {
+                                out.put("state","rejected").put("error",native.getString("error"))
+                            } else if(native.optBoolean("requested")) {
+                                out.put("state","input_requested")
+                            } else {
+                                out.put("media",native.getJSONObject("media"))
+                                    .put("observation",org.json.JSONObject().put("verified",native.optBoolean("verified")).put("kind","media_state"))
+                                if(action!="media.status")out.put("state","input_requested")
+                            }
+                        } else {
+                        require(!extra) { "media_operation_unavailable" }
                         require((isFullscreen || !shell.takesDpad()) && !tab.incognito && !tab.loading && tab.isWebEngineCreated)
                         val media = tab.webEngine as? com.phlox.tvwebbrowser.webengine.MediaPlaybackSupport
                             ?: error("media_unsupported")
@@ -1106,6 +1160,7 @@
                         }
                         if (action != "media.status") out.put("state", "input_requested")
                         out.put("observation", org.json.JSONObject().put("verified", observed != null).put("kind", "media_state"))
+                        }
                     }
                     "page.wait_ready" -> {
                         require(steps.length() == 1)

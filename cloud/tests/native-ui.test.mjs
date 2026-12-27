@@ -44,3 +44,13 @@ test('history query and bookmark group are gated and bounded',()=>{
  assert.throws(()=>validateSteps([{...b,args:{...b.args,items:[item,item]}}]));
  assert.throws(()=>validateSteps([{...b,args:{mode:'delete',folder_id:'6',items:[item]}}]));
 });
+test('optional media and text actions keep backward compatibility',()=>{
+ const v={action:'video.panel',args:{operation:'play',expected_url:'https://example.com',video_id:'a'.repeat(32)}};
+ assert.equal(supportedStep(v,17),false);assert.equal(supportedStep(v,18),true);
+ assert.deepEqual(validateSteps([v]),[v]);assert.throws(()=>validateSteps([{...v,args:{operation:'play',expected_url:'https://example.com'}}]));
+ const m={action:'media.configure',args:{expected_url:'https://example.com',speed_percent:125,loop:true}};
+ assert.deepEqual(validateSteps([m]),[m]);assert.equal(canClaimInMode({steps:[m]},'media'),true);
+ assert.throws(()=>validateSteps([{...m,args:{...m.args,speed_percent:123}}]));
+ const c={action:'page.copy',args:{expected_url:'https://example.com',text:'Example',select:true}};
+ assert.deepEqual(validateSteps([c]),[c]);assert.equal(supportedStep(c,17),false);
+});

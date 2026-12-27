@@ -155,3 +155,26 @@ A replaced, moved, hidden, obscured, disconnected or expired selection is reject
 Do not substitute another element or replay an uncertain zoom. As in protocol 20,
 this is Chromium-only, and only verified full visibility is a completed effect.
 Clients pinned to protocol 20 retain auto/form/main.
+
+### Protocol 21: grouped native browser context and address navigation
+
+Protocol 21 negotiation requires both `semantic_zoom:true` and
+`native_ui_workflow:true` in addition to the protocol 20 flags. Protocol 20
+retains its previous UI modes and edit-only address operations.
+
+- `native.ui {mode:"context",open_main:true|false}`: observe the native browser
+  interface and redacted address in one settled receipt. Opening is explicit.
+  If settling cannot be confirmed, the receipt is `context_requested`, not a
+  verified snapshot.
+- `native.ui {mode:"address",operation:"go",expected_address:"..."}`: commits the
+  exact expected address using native Go.
+- `native.ui {mode:"address_workflow",operation:"set"|"replace",expected_address:"...",text:"..."}`:
+  edit and commit Go in one native action. Replace additionally requires start
+  and end offsets; the existing 2048-character limits apply. Use a fresh
+  non-redacted address observation as the expected address.
+
+Navigation receipts contain only character count, interface state and observation
+flags, not the destination URL. A completed effect requires verified navigation,
+matching target and preserved interface. Pending navigation, redirects, changed
+browser/tab or unconfirmed interface are reported without asserting success.
+Never automatically replay any requested or uncertain operation.

@@ -66,7 +66,7 @@ const specs={
  'bookmarks.list':{...pagination,limit:number(1,50),query:{type:'string',maxLength:300},folder_id:id},
  'bookmarks.add':{title,url,folder_id:id},'bookmarks.folder':{title,folder_id:id},
  'bookmarks.update':{id,title,url,folder_id:id},'bookmarks.delete':{id,expected_title:{type:'string',maxLength:300}},
- 'bookmarks.open':{id},'bookmarks.batch':{mode:choice('move','delete'),folder_id:id,items:{type:'array',minItems:1,maxItems:25,items:{type:'object',properties:{id,expected_title:{type:'string',maxLength:300},expected_folder_id:id},required:['id','expected_title','expected_folder_id'],additionalProperties:false}}},
+ 'bookmarks.open':{id},'bookmarks.batch':{mode:choice('move','delete','reorder'),folder_id:id,items:{type:'array',minItems:1,maxItems:25,items:{type:'object',properties:{id,expected_title:{type:'string',maxLength:300},expected_folder_id:id},required:['id','expected_title','expected_folder_id'],additionalProperties:false}}},
  'history.list':{...pagination,limit:number(1,25),query:{type:'string',maxLength:300},from_ms:number(0,8640000000000000),until_ms:number(1,8640000000000000)},'history.open':{id,item_url:str},'history.delete':{id,item_url:str},
  'downloads.recovery':{command_id:{type:'string',pattern:'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'},mode:choice('inspect','reconcile','forget_verified')},
  'downloads.list':pagination,'downloads.show':{},'downloads.import_received':{},'downloads.open':{id,expected_name:title},'downloads.delete':{id,expected_name:title,mode:choice('record','file_and_record')},
@@ -156,7 +156,7 @@ export function validateSteps(steps){
   if(step.action===nativeFilterAction&&!validateNativeFilterArgs(args))throw Error('invalid native filter operation');
   if(step.action===nativeUiAction&&!validateNativeUiArgs(args))throw Error('invalid native interface operation');
   if(step.action==='history.list'&&args.from_ms!==undefined&&args.until_ms!==undefined&&args.from_ms>=args.until_ms)throw Error('invalid history range');
-  if(step.action==='bookmarks.batch'&&((args.mode==='move')!==Object.hasOwn(args,'folder_id')||new Set(args.items.map(x=>x.id)).size!==args.items.length))throw Error('invalid bookmark batch');
+  if(step.action==='bookmarks.batch'&&((args.mode==='move'||args.mode==='reorder')!==Object.hasOwn(args,'folder_id')||new Set(args.items.map(x=>x.id)).size!==args.items.length))throw Error('invalid bookmark batch');
   if(args.document_handle&&args.expected_url!==undefined)throw Error('choose one document guard');
   if(args.return_state==='yes'&&args.operation!=='click')throw Error('return_state needs click');
   if(step.action==='generated.replace'&&(Buffer.byteLength(args.html)>262144||!args.html.trim()||args.html.includes('\u0000')||args.title!==undefined&&(!args.title.trim()||/[\x00-\x1f\x7f]/.test(args.title))))throw Error('invalid generated replacement');

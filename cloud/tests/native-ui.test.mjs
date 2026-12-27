@@ -43,6 +43,10 @@ test('history query and bookmark group are gated and bounded',()=>{
  assert.deepEqual(validateSteps([b]),[b]);
  assert.throws(()=>validateSteps([{...b,args:{...b.args,items:[item,item]}}]));
  assert.throws(()=>validateSteps([{...b,args:{mode:'delete',folder_id:'6',items:[item]}}]));
+ const reorder={action:'bookmarks.batch',args:{mode:'reorder',folder_id:'3',items:[item,{...item,id:'7'}]}};
+ assert.deepEqual(validateSteps([reorder]),[reorder]);
+ assert.throws(()=>validateSteps([{...reorder,args:{mode:'reorder',items:[item]}}]));
+
 });
 test('optional media and text actions keep backward compatibility',()=>{
  const v={action:'video.panel',args:{operation:'play',expected_url:'https://example.com',video_id:'a'.repeat(32)}};

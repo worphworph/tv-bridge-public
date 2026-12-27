@@ -1928,10 +1928,10 @@
                     "bookmarks.batch" -> {
                         require(steps.length()==1 && BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
                         val mode=a.getString("mode")
-                        require(mode in setOf("move","delete"))
+                        require(mode in setOf("move","delete","reorder"))
                         val items=a.getJSONArray("items")
-                        require(items.length() in 1..25 && (mode=="move") == a.has("folder_id"))
-                        val destination=if(mode=="move") folder(a.getString("folder_id").toLong()) else null
+                        require(items.length() in 1..25 && (mode!="delete") == a.has("folder_id"))
+                        val destination=if(mode!="delete") folder(a.getString("folder_id").toLong()) else null
                         val plan=ArrayList<Triple<com.phlox.tvwebbrowser.model.FavoriteItem,String,Long>>()
                         val ids=HashSet<Long>()
                         for(n in 0 until items.length()) {
@@ -1957,7 +1957,31 @@
                         }
                         val applied=org.json.JSONArray()
                         out.put("applied",applied)
-                        for((item,title,parent) in plan) {
+                        if(mode=="reorder") {
+                            val dest=requireNotNull(destination)
+                            val before=favorites.children(dest)
+                            require(plan.all { it.third==dest } && before.map{it.id}.toSet()==ids) { "bookmark_order_changed" }
+                            // The native UI always puts folders before links.
+                            val ordered=plan.map{it.first}
+                            require(ordered==ordered.sortedByDescending{it.isFolder}) { "folders_must_precede_links" }
+                            for((index,item) in ordered.withIndex()) {
+                                val current=favorites.children(dest)
+                                val at=current.indexOfFirst{it.id==item.id}
+                                if(current.map{it.id}.toSet()!=ids || at<0 ||
+                                    current[at].title.orEmpty()!=plan[index].second) {
+                                    out.put("state","rejected").put("error","bookmark_order_changed");break
+                                }
+                                if(at!=index && !favorites.move(current[at],index-at)) {
+                                    out.put("state","rejected").put("error","bookmark_order_unconfirmed");break
+                                }
+                                if(favorites.children(dest).getOrNull(index)?.id!=item.id) {
+                                    out.put("state","rejected").put("error","bookmark_order_unconfirmed");break
+                                }
+                                applied.put(item.id.toString())
+                            }
+                            if(favorites.children(dest).map{it.id}!=ordered.map{it.id})
+                                out.put("state","rejected").put("error","bookmark_order_unconfirmed")
+                        } else for((item,title,parent) in plan) {
                             val live=favorites.get(item.id)
                             if(live==null||live.title.orEmpty()!=title||favorites.folderOf(live)!=parent||
                                 mode=="delete"&&live.isFolder&&favorites.children(live.id).isNotEmpty()) {

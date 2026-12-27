@@ -31,6 +31,43 @@ class BridgeExternalDownloadsTest {
         assertTrue(BridgeExternalDownloads.validName("Luncher 1.0.29.apk"))
     }
 
+    @Test fun onlyRootAndExactLegacyDirectCompletedFilesAreVisible() {
+        val root = java.nio.file.Files.createTempDirectory("bridge-download-root-test").toFile()
+        val outside = java.nio.file.Files.createTempDirectory("bridge-download-other-test").toFile()
+        try {
+            val legacy = java.io.File(root,"TV Bridge").apply { mkdir() }
+            val unrelated = java.io.File(root,"Other").apply { mkdir() }
+            val direct = java.io.File(root,"new.apk").apply { writeText("new") }
+            val previous = java.io.File(legacy,"old.apk").apply { writeText("old") }
+            val nested = java.io.File(unrelated,"not-visible.txt").apply { writeText("private") }
+            val partial = java.io.File(root,"new.apk.part").apply { writeText("incomplete") }
+            val unrelatedFile = java.io.File(outside,"private.txt").apply { writeText("private") }
+            assertTrue(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.rootRelative,direct))
+            assertTrue(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.legacyRelative,previous))
+            assertFalse(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.rootRelative,previous))
+            assertFalse(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.rootRelative,nested))
+            assertFalse(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.rootRelative,partial))
+            assertFalse(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.rootRelative,unrelatedFile))
+            assertFalse(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.rootRelative,unrelated))
+            for (name in listOf(".hidden", "movie.tmp","file.partial","a.crdownload","a.aria2","../x")) {
+                assertFalse(BridgeDownloadLocation.visibleName(name))
+            }
+            assertTrue(BridgeDownloadLocation.visibleName("Luncher 1.0.32.apk"))
+            assertTrue(BridgeDownloadLocation.permittedRelative("Download/"))
+            assertTrue(BridgeDownloadLocation.permittedRelative("Download/TV Bridge/"))
+            assertFalse(BridgeDownloadLocation.permittedRelative("Download/Other/"))
+            assertFalse(BridgeDownloadLocation.permittedRelative("Download/TV Bridge/sub/"))
+            val symlink = java.io.File(root,"link.txt")
+            runCatching { java.nio.file.Files.createSymbolicLink(symlink.toPath(),unrelatedFile.toPath()) }
+                .onSuccess { assertFalse(BridgeDownloadLocation.directFile(root,BridgeDownloadLocation.rootRelative,symlink)) }
+        } finally {
+            // Remove the exact link before walking the isolated test directory.
+            java.io.File(root,"link.txt").delete()
+            root.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
+
     @Test fun mergePreservesAllHistoryAndNeverDuplicatesExactDocument() {
         fun item(id: Long, uri: String, status: Int = Download.Status.DONE, time: Long = 1L) =
             DownloadItem(id, time, "file.apk", uri, "sent:folder", 100L, 100L, status)

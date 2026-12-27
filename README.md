@@ -13,3 +13,22 @@ The bridge can be paired via the existing in-app setup screen using the user's c
 ## Third-party notices
 
 TV Bro's original copyright and redistribution terms are included in `LICENSES/TV-Bro-LICENSE.md`. The scriptlet build pins uBlock Origin source; its GPL license is included in `LICENSES/uBlock-Origin-LICENSE.txt`. Third-party notices for KMPwright, Change Detection and ColorResourcesLoader are retained under `android/`. The original TV Bridge contributions in this public source snapshot are provided under GNU GPL version 3 or later (see `LICENSE`); material from third parties retains its original copyright, license, and other applicable terms. See [third-party notices and source locations](THIRD_PARTY.md).
+
+### Downloads location
+
+New TV Bridge file receives are published atomically to Android's public **Download**
+directory (`/sdcard/Download`) through MediaStore. Existing files and records in
+`Download/TV Bridge` remain valid; no files are moved, overwritten, or removed during
+the cutover. Recovery checks the exact recorded URI, ownership, size and hash in
+either location. Explicit imports inspect only completed app-owned entries in those
+two locations; export remains restricted to an explicitly selected completed
+download record.
+
+The local Downloads panel continues to show browser-owned records and any existing
+legacy folder grant. Wider external file visibility requires a separate user-approved
+Android storage access choice.
+
+Direct TV Bridge file receives also publish the existing local transfer progress
+contract to Luncher Shield (explicit package-targeted broadcast, actual received
+bytes, rate-limited updates, final completion/failure). This does not change
+pairing, the server transfer protocol, or the browser's own progress display.

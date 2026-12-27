@@ -80,6 +80,32 @@ internal suspend fun <T> bridgeTransferRetry(onRetry: () -> Unit = {}, action: s
     error("unreachable")
 }
 
+/** Shared public Downloads boundary. Only the root and the exact former bridge
+ * folder are eligible; no recursive external-storage search. */
+internal object BridgeDownloadLocation {
+    val rootRelative = Environment.DIRECTORY_DOWNLOADS + "/"
+    val legacyRelative = rootRelative + "TV Bridge/"
+    fun permittedRelative(value: String?): Boolean =
+        value == rootRelative || value == rootRelative.removeSuffix("/") ||
+            value == legacyRelative || value == legacyRelative.removeSuffix("/")
+    @Suppress("DEPRECATION")
+    fun directory(): File = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    private val partialSuffixes = listOf(".part", ".partial", ".tmp", ".crdownload", ".download", ".aria2")
+    fun visibleName(name: String): Boolean =
+        name.isNotEmpty() && name != "." && name != ".." &&
+            name.none { it == '/' || it == '\\' || it.isISOControl() } &&
+            !name.startsWith(".") && partialSuffixes.none { name.endsWith(it, ignoreCase = true) }
+    /** Do not follow symlinks or a redirected legacy directory. */
+    fun directFile(root: File, relative: String, file: File): Boolean = runCatching {
+        val base = root.canonicalFile
+        val folder = if (relative == rootRelative) base
+            else if (relative == legacyRelative) File(base, "TV Bridge") else return false
+        if (folder.canonicalFile != folder || file.parentFile?.canonicalFile != folder ||
+            !visibleName(file.name) || file.canonicalFile != File(folder, file.name)) return false
+        file.isFile
+    }.getOrDefault(false)
+}
+
 /** Explicit binary transfers. Never execute downloaded files. */
 internal class BridgeFiles(private val context: Context) {
     data class Receipt(val result: JSONObject, val installer: Uri?)
@@ -147,7 +173,7 @@ internal class BridgeFiles(private val context: Context) {
             MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE), null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
-            if (cursor.getString(0) != context.packageName || cursor.getString(1) != Environment.DIRECTORY_DOWNLOADS + "/TV Bridge/")
+            if (cursor.getString(0) != context.packageName || !BridgeDownloadLocation.permittedRelative(cursor.getString(1)))
                 return result.put("status", "ownership_unverified")
             if (cursor.getInt(2) != 0) return result.put("status", "still_pending")
             if (cursor.getLong(3) != size) return result.put("status", "size_mismatch")
@@ -223,6 +249,20 @@ internal class BridgeFiles(private val context: Context) {
         var published = false
         var journal: JSONObject? = null
         BridgeTransferUi.progress.begin(commandId, name, size)
+        var launcherWritten = 0L
+        var launcherLast = android.os.SystemClock.elapsedRealtime()
+        var launcherFinished = false
+        fun launcherProgress(state: String, actualName: String = name) {
+            // Explicit local destination only. No URL, token, content or remote upload.
+            if (AppContext.kidsProfile) return
+            runCatching {
+                context.sendBroadcast(android.content.Intent("org.tvbridge.browser.TERMUX_DOWNLOAD_PROGRESS")
+                    .setPackage("com.luncher.launcher.shield")
+                    .putExtra("id", commandId).putExtra("name", actualName)
+                    .putExtra("written", launcherWritten).putExtra("total", size).putExtra("state", state))
+            }
+        }
+        launcherProgress("progress")
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             var transferMs = 0L
@@ -248,6 +288,12 @@ internal class BridgeFiles(private val context: Context) {
                     }
                     written += bytes.size.toLong()
                     BridgeTransferUi.progress.written(commandId, written)
+                    launcherWritten = written
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - launcherLast >= 1000L) {
+                        launcherLast = now
+                        launcherProgress("progress")
+                    }
                     if (reporting) report(i + 1)
                     progress("Odbieranie: " + name + " · " + (i+1) + "/" + count)
                 })
@@ -266,7 +312,7 @@ internal class BridgeFiles(private val context: Context) {
             uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TV Bridge")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, BridgeDownloadLocation.rootRelative)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             })) { "storage_unavailable" }
             val destination = requireNotNull(uri)
@@ -327,13 +373,17 @@ internal class BridgeFiles(private val context: Context) {
                 journalWrite(requireNotNull(journal), "registered")
                 published = true
                 Receipt(JSONObject().put("saved", true).put("name", actualName)
-                    .put("folder", "Downloads/TV Bridge").put("size", size).put("sha256", hash)
+                    .put("folder", "Downloads").put("size", size).put("sha256", hash)
                     .put("download_id", downloadId.toString()).put("installer_ready", install)
                     .put("transfer_ms", transferMs).put("apk_verify_ms", verifyMs)
                     .put("parallelism", if (install) 3 else 1)
                     .put("retries", retries.get()),
                     if (install) destination else null)
             }
+            launcherFinished = true
+            launcherProgress("finished", receipt.result.optString("name", name).takeIf {
+                it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 180 && it.none { ch -> ch == '/' || ch == '\\' || ch.isISOControl() }
+            } ?: name)
             return receipt
         } finally {
             try {
@@ -345,6 +395,7 @@ internal class BridgeFiles(private val context: Context) {
                 }
             } finally {
                 BridgeTransferUi.progress.finish(commandId)
+                if (!launcherFinished) launcherProgress("failed")
             }
         }
     }
@@ -408,7 +459,7 @@ internal class BridgeFiles(private val context: Context) {
         require(finished.optString("state") == "ready" && finished.optString("sha256") == hash)
         return JSONObject().put("exported", true).put("size", size).put("sha256", hash)
     }
-    /** Import previous app-owned TV Bridge files only on explicit request. */
+    /** Import exact app-owned root or legacy downloads only on explicit request. */
     suspend fun importExisting(): Int {
         require(!AppContext.kidsProfile && Build.VERSION.SDK_INT >= 29) { "profile_unavailable" }
         val downloads = TVBro.container.mainData.downloads
@@ -418,12 +469,13 @@ internal class BridgeFiles(private val context: Context) {
             MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED)
         val rows = ArrayList<Download>()
         resolver.query(collection,columns,
-            MediaStore.MediaColumns.RELATIVE_PATH+" = ? AND "+MediaStore.MediaColumns.IS_PENDING+" = 0 AND "+
-                MediaStore.MediaColumns.OWNER_PACKAGE_NAME+" = ?",
-            arrayOf(Environment.DIRECTORY_DOWNLOADS+"/TV Bridge/",context.packageName),null)?.use { cursor ->
+            "("+MediaStore.MediaColumns.RELATIVE_PATH+" = ? OR "+MediaStore.MediaColumns.RELATIVE_PATH+" = ?) AND "+
+                MediaStore.MediaColumns.IS_PENDING+" = 0 AND "+MediaStore.MediaColumns.OWNER_PACKAGE_NAME+" = ?",
+            arrayOf(BridgeDownloadLocation.rootRelative,BridgeDownloadLocation.legacyRelative,context.packageName),null)?.use { cursor ->
             while(cursor.moveToNext() && rows.size < 500) {
                 val path=ContentUris.withAppendedId(collection,cursor.getLong(0)).toString()
                 val name=cursor.getString(1) ?: continue
+                if (!BridgeDownloadLocation.visibleName(name)) continue
                 rows.add(Download().apply {
                     time=cursor.getLong(4)*1000
                     filename=name; filepath=path; url=SendRules.sentFileUrl("ChatGPT")

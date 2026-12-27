@@ -94,7 +94,7 @@ test('native interface state, close, and address editing require protocol 19',()
  assert.throws(()=>validateSteps([step({mode:'close',target:'site_data'})]));
  assert.throws(()=>validateSteps([step({mode:'address',operation:'replace',expected_address:'abc',start:2,end:5,text:'x'})]));
  assert.equal(capabilitiesFor(18).find(x=>x.action==='native.ui').args.properties.operation,undefined);
- const receipt={results:[{action:'native.ui',state:'completed',interface:{chrome_visible:true,transitioning:false,media_fullscreen:false,page_visible:false,panels:['settings']}}],remaining_steps:0,stop_reason:'finished'};
+ const receipt={results:[{action:'native.ui',state:'completed',interface:{chrome_visible:true,transitioning:false,media_fullscreen:false,page_visible:false,panels:['settings','tab_drawer']}}],remaining_steps:0,stop_reason:'finished'};
  assert.equal(validProtocol15Receipt(read,receipt),true);
  assert.equal(validProtocol15Receipt(edit,{results:[{action:'native.ui',state:'completed',edited_chars:24,navigation_requested:false}],remaining_steps:0,stop_reason:'finished'}),true);
 });

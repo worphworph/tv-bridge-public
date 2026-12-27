@@ -417,9 +417,19 @@
         if (BridgeConfig.read(this@MainActivity)?.browserAiControl != true) return reject("browser_ai_control_disabled")
         val args=step.optJSONObject("args") ?: return reject("invalid_args")
         val uiMode=args.optString("mode")
-        val uiStateOrClose=uiMode in setOf("state","close","open","address")
-        val denial=bridgeProtocol15ReaderDenial(controller.currentTab.value)
-        if(denial!=null && !(uiStateOrClose&&denial=="browser_overlay_blocks_input"))return reject(denial)
+        // Native UI is not a page click: the bar/settings can be visible.
+        // Keep profile, window, protected dialogs and video safeguards.
+        val tab=controller.currentTab.value
+        val denial=when{
+            !tabsLoaded||tab==null -> "no_active_tab"
+            tab.incognito||space!=BrowserSpace.MAIN||com.phlox.tvwebbrowser.AppContext.kidsProfile -> "profile_unavailable"
+            !hasWindowFocus()||isFinishing||isDestroyed||switchingSpace||isFullscreen -> "browser_unavailable"
+            !BridgeRuntime.readerAllowed(this@MainActivity) -> "local_blocked"
+            shell.bridgeNativeMediaActive() -> "media_active"
+            shell.takesDpad()&&uiMode !in setOf("state","close","open","address") -> "browser_overlay_blocks_input"
+            else -> null
+        }
+        if(denial!=null)return reject(denial)
         if(args.optString("mode")=="site_apply") return receipt(executeBrowserAiSiteGroup(args))
         if(uiMode=="address")return try { receipt(shell.bridgeAiAddress(args)) } catch (_: Exception) { reject("address_operation_unconfirmed") }
         if (args.optString("target") in setOf("site","site_data")) {

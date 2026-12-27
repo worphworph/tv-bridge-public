@@ -12,4 +12,17 @@ class BrowserAiControlTests(unittest.TestCase):
         self.assertIn('.put("native_filters", cfg.browserAiControl)',poll)
         self.assertIn('BridgeConfig.read(this@MainActivity)?.browserAiControl != true',actions)
         self.assertLess(actions.index('browser_ai_control_disabled'),actions.index('val service = TVBro.container.adBlock',actions.index('private fun executeNativeFilterBridge')))
+    def test_native_interface_does_not_require_exposed_page(self):
+        actions=(ROOT/'BridgeActions.inc.kt').read_text()
+        native=actions.split('private suspend fun executeBrowserAiControl(',1)[1].split('private fun bridgeAiSiteRevision',1)[0]
+        self.assertNotIn('bridgeProtocol15ReaderDenial',native)
+        self.assertNotIn('bridgeReaderReady()',native)
+        self.assertIn('BridgeRuntime.readerAllowed',native)
+        self.assertIn('shell.bridgeNativeMediaActive()',native)
+        shell=(ROOT/'browser_ai_control_overlay.py').read_text()
+        self.assertIn('if(bridgeDrawer?.opened==true)bridgeCloseDrawer(false)',shell)
+        address=shell.split('override suspend fun bridgeAiAddress(',1)[1]
+        self.assertIn('if(!vb.rlActionBar.isVisible||menuOverlayClosing||menuOverlayCapture!=null)',address)
+        self.assertIn('bridgeAiEditAddress(value,start,end,text)',address)
+        self.assertNotIn('hideMenuOverlay()',address)
 if __name__=='__main__': unittest.main()

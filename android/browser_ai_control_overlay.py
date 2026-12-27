@@ -67,6 +67,7 @@ def apply(root,here):
                 "popup_menu" to vb.vPopupMenu,"find" to vb.vFindBar,"player" to vb.vPlayerScreen,
                 "video_choice" to vb.vVideoChoice,"cursor_menu" to vb.vCursorMenu))
                 if(view.isVisible)panels.put(name)
+            if(bridgeDrawer?.opened==true)panels.put("tab_drawer")
             return org.json.JSONObject().put("state","completed").put("interface",
                 org.json.JSONObject().put("chrome_visible",vb.rlActionBar.isVisible&&!menuOverlayClosing)
                     .put("transitioning",menuOverlayClosing||menuOverlayCapture!=null)
@@ -78,10 +79,11 @@ def apply(root,here):
             val target=args.optString("target")
             if(args.keys().asSequence().toSet()!=setOf("mode","target")||
                 target !in setOf("settings","main"))return BrowserAiControl.rejection("invalid_target")
-            if(fullscreen||takesDpad()||!BridgeRuntime.readerAllowed(activity))return BrowserAiControl.rejection("local_blocked")
+            if(fullscreen||vb.vPlayerScreen.isOpen||vb.vVideoChoice.isOpen||videoMode.isActive||!BridgeRuntime.readerAllowed(activity))return BrowserAiControl.rejection("local_blocked")
             if(target=="settings"){
                 vb.vSettingsScreen.hide()
             }else{
+                if(bridgeDrawer?.opened==true)bridgeCloseDrawer(false)
                 vb.vSettingsScreen.hide()
                 vb.vHistoryScreen.hide()
                 vb.vDownloadsScreen.hide()
@@ -93,12 +95,13 @@ def apply(root,here):
             return BrowserAiControl.requested(target)
         }
         if (mode != "open") return vb.vSettingsScreen.browserAiSettings(args)
-        if(fullscreen||takesDpad()||!BridgeRuntime.readerAllowed(activity))return BrowserAiControl.rejection("local_blocked")
+        if(fullscreen||vb.vPlayerScreen.isOpen||vb.vVideoChoice.isOpen||videoMode.isActive||!BridgeRuntime.readerAllowed(activity))return BrowserAiControl.rejection("local_blocked")
         val target = args.optString("target")
         if (target !in BrowserAiControl.menuTargets) return BrowserAiControl.rejection("invalid_target")
         val keys=args.keys().asSequence().toSet()
         if(keys != (when(target) { "settings" -> setOf("mode","target","group"); "site","site_data" -> setOf("mode","target","expected_url"); else -> setOf("mode","target") }))
             return BrowserAiControl.rejection("invalid_args")
+        if(bridgeDrawer?.opened==true)bridgeCloseDrawer(false)
         when(target) {
             "main" -> if (!vb.rlActionBar.isVisible || menuOverlayClosing) showMenuOverlay() else Unit
             "lower" -> showMenuOverlay { bridgePageTools.getChildAt(0)?.requestFocus() }
@@ -122,7 +125,7 @@ def apply(root,here):
     }
 
     override suspend fun bridgeAiAddress(args: org.json.JSONObject): org.json.JSONObject {
-        if(!policy.settings||fullscreen||takesDpad()||!BridgeRuntime.readerAllowed(activity))
+        if(!policy.settings||fullscreen||vb.vPlayerScreen.isOpen||vb.vVideoChoice.isOpen||videoMode.isActive||!BridgeRuntime.readerAllowed(activity))
             return BrowserAiControl.rejection("local_blocked")
         val tab=controller.currentTab.value ?: return BrowserAiControl.rejection("no_active_tab")
         if(tab.incognito||tab.loading||!activity.hasWindowFocus())return BrowserAiControl.rejection("browser_unavailable")
@@ -155,7 +158,8 @@ def apply(root,here):
         // Do not close a pending settings or local confirmation pane to access the bar.
         if(listOf(vb.vSettingsScreen,vb.vDownloadsScreen,vb.vHistoryScreen,vb.vSendScreen).any{it.isVisible})
             return BrowserAiControl.rejection("close_menu_first")
-        if(!vb.rlActionBar.isVisible||menuOverlayClosing){
+        if(bridgeDrawer?.opened==true)bridgeCloseDrawer(false)
+        if(!vb.rlActionBar.isVisible||menuOverlayClosing||menuOverlayCapture!=null){
             val shown=kotlinx.coroutines.CompletableDeferred<Boolean>()
             showMenuOverlay{shown.complete(true)}
             if(kotlinx.coroutines.withTimeoutOrNull(1800L){shown.await()}!=true)
@@ -163,6 +167,12 @@ def apply(root,here):
         }
         if(controller.currentTab.value!==tab||!activity.hasWindowFocus()||!BridgeRuntime.readerAllowed(activity))
             return BrowserAiControl.rejection("address_changed")
+        vb.vSitePanel.hide()
+        vb.vTabMenu.hide()
+        vb.vPopupMenu.hide()
+        vb.vBookmarksPanel.hide()
+        vb.vDownloadsPanel.hide()
+        vb.vVideosPanel.hide()
         val length=vb.vActionBar.bridgeAiEditAddress(value,start,end,text)
             ?: return BrowserAiControl.rejection("address_changed")
         return org.json.JSONObject().put("state","completed").put("edited_chars",length).put("navigation_requested",false)

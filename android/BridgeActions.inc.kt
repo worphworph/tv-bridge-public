@@ -1959,6 +1959,7 @@
                     "page.site_view" -> {
                         val view = when (a.getString("mode")) {
                             "desktop" -> SiteView.DESKTOP
+                            "desktop_android" -> SiteView.DESKTOP_ANDROID
                             "mobile" -> SiteView.MOBILE
                             "tablet" -> SiteView.TABLET
                             else -> error("invalid_mode")

@@ -198,3 +198,14 @@ The existing maximum relative 3.5× becomes a clamp, not a rejection.
 Only verified full fit reports completed; scale limits remain explicit.
 No arbitrary selectors, page CSS changes, reload, clicks or extra renderer.
 Protocol 22 requires `described_zoom:true` plus protocol 21 flags.
+
+
+### Fourth optional site view (protocol 22)
+
+`page.site_view {mode:"desktop_android"}` or
+`native.ui {mode:"site_apply",…,site_view:"DESKTOP_ANDROID"}` selects
+**Desktop (Android)**, an optional wide layout using the engine's genuine native
+Android identity when User-Agent is Auto. Mobile, Tablet, Desktop and their
+stored numeric values remain unchanged; explicit global User-Agent choices
+remain separate. A site can still choose an Android-responsive layout.
+Protocol 21 and older clients cannot request the fourth mode.

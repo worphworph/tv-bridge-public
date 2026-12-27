@@ -2212,4 +2212,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     downloads_availability_overlay.apply(root)
     import native_ui_workflow_overlay
     native_ui_workflow_overlay.apply(root, here)
+    import site_view_identity_overlay
+    site_view_identity_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

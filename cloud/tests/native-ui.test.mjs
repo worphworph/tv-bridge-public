@@ -135,3 +135,19 @@ test('grouped UI receipts reject false completion, address leaks and malformed o
   assert.equal(validProtocol15Receipt(s,receipt({...nav,state:'navigation_requested',observation:{...nav.observation,kind:'navigation_pending'}})),false);
  }
 });
+
+test('fourth desktop Android site view is opt-in and requires protocol 22',()=>{
+ const site=step({mode:'site_apply',expected_url:'https://example.com/',expected_revision:'a'.repeat(64),site_view:'DESKTOP_ANDROID'});
+ const direct={action:'page.site_view',args:{mode:'desktop_android'}};
+ const globalChoice=step({mode:'apply',changes:[{group:'SITES',key:'SITE_VIEW',expected:'2',value:'4'}]});
+ for(const s of [site,direct,globalChoice]){
+  assert.deepEqual(validateSteps([s]),[s]);
+  assert.equal(supportedStep(s,21),false);
+  assert.equal(supportedStep(s,22),true);
+ }
+ const old=capabilitiesFor(21).find(x=>x.action==='native.ui').args.properties.site_view.enum;
+ const modern=capabilitiesFor(22).find(x=>x.action==='native.ui').args.properties.site_view.enum;
+ assert.deepEqual(old,['DESKTOP','MOBILE','TABLET']);
+ assert.deepEqual(modern,['DESKTOP','MOBILE','TABLET','DESKTOP_ANDROID']);
+ assert.deepEqual(capabilitiesFor(22).find(x=>x.action==='page.site_view').args.properties.mode.enum,['mobile','tablet','desktop','desktop_android']);
+});

@@ -506,6 +506,440 @@
         }
     }
 
+    // Keep the dispatcher coroutine small: each domain uses its own state machine.
+
+    private suspend fun bridgeLegacyWorkflow(steps: org.json.JSONArray, a: org.json.JSONObject, out: org.json.JSONObject, current: () -> com.phlox.tvwebbrowser.model.BrowserTab) {
+                        require(steps.length() == 1 && a.has("expected_url"))
+                        val tab = current()
+                        val url = a.getString("expected_url")
+                        val rawUrl=tab.url
+                        require(BridgeGeneratedPage.publicUrl(rawUrl)==url || rawUrl==url)
+                        val initialForm=a.optJSONObject("form")
+                        if(initialForm!=null)require(BridgeConfig.read(this@MainActivity)?.browserAiControl==true)
+                        val items = a.getJSONArray("items")
+                        require(items.length() in 1..3)
+                        // Validate every item before the first mutation.
+                        for (n in 0 until items.length()) {
+                            val item = items.getJSONObject(n)
+                            require(item.getString("action") == "click")
+                            val label = item.getString("label").trim()
+                            val verify = item.getString("verify_label").trim()
+                            require(label.length in 1..120 && verify.length in 1..120 && !label.equals(verify, true))
+                            require(item.optString("scope", "document") in listOf("document", "viewport"))
+                            require(item.optInt("observe_ms", 1200) in 200..6000)
+                            require(!item.has("tag") || item.getString("tag") in listOf("a","button","summary","input","div","span","li"))
+                        }
+                        fun sameWorkflowPage() = controller.currentTab.value === tab && tab.url == rawUrl &&
+                            !tab.incognito && !tab.loading && tab.isWebEngineCreated && hasWindowFocus() &&
+                            !shell.takesDpad() && !isFinishing && space == BrowserSpace.MAIN && !switchingSpace && !isFullscreen &&
+                            !com.phlox.tvwebbrowser.AppContext.kidsProfile
+                        require(sameWorkflowPage())
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 7000L
+                        val ready = tab.webEngine.bridgeDocument(org.json.JSONObject().put("action", "ready").put("expected_url", url))
+                        val documentId = ready.optString("document_id")
+                        require(ready.optBoolean("ready") && documentId.isNotEmpty() && sameWorkflowPage())
+                        val workflowRows = org.json.JSONArray()
+                        var verifiedCount = 0
+                        var reason = "finished"
+                        val total=items.length()+(if(initialForm!=null)1 else 0)
+                        if(initialForm!=null) {
+                            require(initialForm.keys().asSequence().toSet()==setOf("snapshot_id","items"))
+                            val fields=initialForm.getJSONArray("items")
+                            require(fields.length() in 1..8 && (0 until fields.length()).all{
+                                fields.getJSONObject(it).optString("action") in setOf("fill","select","check")
+                            })
+                            val args=org.json.JSONObject(initialForm.toString()).put("expected_url",url)
+                                .put("action","form").put("expected_document_id",documentId)
+                            val result=tab.webEngine.bridgeDocument(args)
+                            val observed=result.optBoolean("observed") && result.optInt("remaining_items",-1)==0
+                            workflowRows.put(org.json.JSONObject().put("index",0).put("state",result.optString("state","rejected")).put("observed",observed))
+                            if(observed && sameWorkflowPage())verifiedCount++ else reason="form_unverified"
+                        }
+                        for (n in 0 until items.length()) {
+                            if(reason!="finished")break
+                            if (!sameWorkflowPage()) { reason = "page_or_browser_changed"; break }
+                            if (android.os.SystemClock.elapsedRealtime() >= deadline) { reason = "time_budget"; break }
+                            val item = items.getJSONObject(n)
+                            val args = org.json.JSONObject().put("expected_url", url)
+                                .put("expected_document_id", documentId).put("operation", "click")
+                                .put("label", item.getString("label")).put("verify_label", item.getString("verify_label"))
+                                .put("scope", item.optString("scope", "document")).put("observe_ms", item.optInt("observe_ms", 1200).coerceAtMost((deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(200L).toInt()))
+                            if (item.has("tag")) args.put("tag", item.getString("tag"))
+                            // Reuse the existing guarded locate and observation path; do not retry an uncertain click.
+                            val command = org.json.JSONObject().put("steps", org.json.JSONArray().put(
+                                org.json.JSONObject().put("action", "page.locate").put("args", args)))
+                            val result = executeBridge(command)
+                            val row = result.optJSONArray("results")?.optJSONObject(0)
+                            val observed = row?.optJSONObject("observation")?.optBoolean("verified") == true
+                            val compact = org.json.JSONObject().put("index", n+(if(initialForm!=null)1 else 0)).put("state", row?.optString("state") ?: "unavailable")
+                                .put("observed", observed)
+                            row?.optString("error")?.takeIf { it.isNotEmpty() }?.let { compact.put("error", it) }
+                            row?.optJSONObject("observation")?.optString("kind")?.let { compact.put("observation", it) }
+                            workflowRows.put(compact)
+                            if (!observed) { reason = if (row?.optString("state") == "rejected") "rejected" else "effect_unverified"; break }
+                            if (!sameWorkflowPage()) { reason = "page_or_browser_changed"; break }
+                            val after = tab.webEngine.bridgeDocument(org.json.JSONObject().put("action", "ready").put("expected_url", url))
+                            if (!sameWorkflowPage() || !after.optBoolean("ready") || after.optString("document_id") != documentId) {
+                                reason = "document_changed"; break
+                            }
+                            verifiedCount++
+                        }
+                        val verified = verifiedCount == total
+                        out.put("state", if (workflowRows.length() == 0) "rejected" else "input_requested")
+                            .put("workflow", org.json.JSONObject().put("items", workflowRows).put("verified", verified)
+                                .put("verified_items", verifiedCount).put("remaining_items", total - workflowRows.length())
+                                .put("stop_reason", reason))
+                            .put("observation", org.json.JSONObject().put("verified", verified)
+                                .put("kind", if (verified) "workflow_verified" else reason))
+    }
+
+    private suspend fun bridgeLegacyDocument(action: String, a: org.json.JSONObject, out: org.json.JSONObject, current: () -> com.phlox.tvwebbrowser.model.BrowserTab, usable: (com.phlox.tvwebbrowser.model.BrowserTab) -> Boolean, safePage: (com.phlox.tvwebbrowser.model.BrowserTab) -> org.json.JSONObject, bindState: (com.phlox.tvwebbrowser.model.BrowserTab, org.json.JSONObject) -> org.json.JSONObject, snippets: BridgeSnippets) {
+                        val tab = current()
+                        require(!shell.takesDpad() && !tab.incognito && !tab.loading && tab.isWebEngineCreated) { "document_unavailable" }
+                        require(a.has("expected_url")) { "expected_url_required" }
+                        val request = org.json.JSONObject(a.toString()).put("action", action.substringAfter('.'))
+                        if (action == "page.fill_snippet") {
+                            val entry = snippets.read(a.getString("snippet_id"), a.getInt("revision"))
+                            require(controller.currentTab.value === tab && tab.url == a.getString("expected_url") &&
+                                !tab.loading && hasWindowFocus() && space == BrowserSpace.MAIN && !tab.incognito)
+                            request.remove("snippet_id")
+                            request.remove("revision")
+                            request.put("text", entry.getString("text"))
+                        }
+                        if (action == "page.form") {
+                            val items = a.getJSONArray("items")
+                            require(items.length() in 1..8)
+                            val resolved = org.json.JSONArray()
+                            var textSize = 0
+                            for (n in 0 until items.length()) {
+                                val item = org.json.JSONObject(items.getJSONObject(n).toString())
+                                if (item.getString("action") == "fill_snippet") {
+                                    val entry = snippets.read(item.getString("snippet_id"), item.getInt("revision"))
+                                    item.remove("snippet_id"); item.remove("revision")
+                                    item.put("text",entry.getString("text"))
+                                }
+                                textSize += item.optString("text").length
+                                require(textSize <= 12000) { "form_text_limit" }
+                                resolved.put(item)
+                            }
+                            require(controller.currentTab.value === tab && (tab.url == a.getString("expected_url") || BridgeGeneratedPage.publicUrl(tab.url)==a.getString("expected_url")) &&
+                                !tab.loading && hasWindowFocus() && !shell.takesDpad() && !tab.incognito &&
+                                space == BrowserSpace.MAIN && !switchingSpace && !isFullscreen)
+                            request.put("items",resolved)
+                        }
+                        val observeMs = if (action == "page.locate" && a.optString("operation") == "click")
+                            a.optInt("observe_ms", if (a.optString("return_state") == "yes") 1200 else 0).coerceIn(0, 6000) else 0
+                        request.remove("return_state")
+                        if (observeMs > 0) request.put("observe_ms", observeMs)
+                        val beforeIds = if (observeMs > 0) controller.tabsStates.map { it.id }.toSet() else emptySet()
+                        val beforeUrl = tab.url
+                        val beforeBlocked = tab.blockedPopups
+                        val document = tab.webEngine.bridgeDocument(request)
+                        if (document.has("url")) document.put("url", bridgeSafePageUrl(beforeUrl))
+                        if (observeMs > 0 && (!document.has("error") ||
+                                document.optString("delivery") == "unknown")) {
+                            // A disconnected port can lose a click receipt after navigation. Never replay.
+                            val acknowledged = !document.has("error")
+                            val token = document.optString("observation_id")
+                            document.remove("observation_id")
+                            out.put("state", "input_requested").put("document", document)
+                            val observation = org.json.JSONObject().put("verified", false)
+                                .put("kind", if (acknowledged) "not_observed" else "ack_uncertain")
+                            fun safeLocation(url: String): String = try {
+                                val uri = android.net.Uri.parse(url)
+                                if (uri.scheme in listOf("https", "http") && uri.host != null)
+                                    (uri.scheme + "://" + uri.host + (if (uri.port >= 0) ":" + uri.port else "")).take(300)
+                                else if (url == "about:blank") url else "other"
+                            } catch (_: Exception) { "other" }
+                            kotlinx.coroutines.withTimeoutOrNull(observeMs.toLong()) {
+                                while (true) {
+                                    if (!hasWindowFocus() || isFinishing || space != BrowserSpace.MAIN ||
+                                        switchingSpace || shell.takesDpad() || isFullscreen) {
+                                        observation.put("kind", "browser_state_changed")
+                                        break
+                                    }
+                                    val active = controller.currentTab.value
+                                    if (active == null || active.incognito) {
+                                        observation.put("kind", "browser_state_changed"); break
+                                    }
+                                    val newTabs = controller.tabsStates.filter { it.id !in beforeIds && !it.incognito }
+                                    if (active !== tab || newTabs.isNotEmpty()) {
+                                        val candidate = newTabs.singleOrNull()
+                                        if (candidate != null && active === candidate && candidate.openerTab === tab && controller.tabsStates.any { it.id == tab.id }) {
+                                            observation.put("kind", "new_tab_observed").put("tab_id", candidate.id.toString())
+                                                .put("origin", safeLocation(candidate.url)).put("loading", candidate.loading)
+                                            // A blank popup may still be redirecting; do not inspect a new origin automatically.
+                                            if (candidate.loading || candidate.url == "about:blank" || candidate.url.isBlank()) {
+                                                kotlinx.coroutines.delay(100); continue
+                                            }
+                                        } else observation.put("kind", "tab_state_changed")
+                                        break
+                                    }
+                                    if (tab.url != beforeUrl) {
+                                        observation.put("kind", "navigation_observed").put("tab_id", tab.id.toString())
+                                            .put("origin", safeLocation(tab.url)).put("loading", tab.loading)
+                                        if (tab.loading) { kotlinx.coroutines.delay(100); continue }
+                                        break
+                                    }
+                                    if (tab.loading) {
+                                        observation.put("kind", "loading_observed")
+                                        kotlinx.coroutines.delay(100); continue
+                                    }
+                                    if (tab.blockedPopups > beforeBlocked) {
+                                        observation.put("kind", "popup_blocked").put("count", tab.blockedPopups-beforeBlocked); break
+                                    }
+                                    if (acknowledged && document.optBoolean("observed")) {
+                                        observation.put("kind", "new_visible_control").put("verified", true); break
+                                    }
+                                    if (token.isNotEmpty() && tab.isWebEngineCreated) {
+                                        val probe = tab.webEngine.bridgeDocument(org.json.JSONObject()
+                                            .put("action", "probe_observation").put("expected_url", beforeUrl)
+                                            .put("observation_id", token))
+                                        if (probe.optBoolean("observed") && controller.currentTab.value === tab &&
+                                            tab.url == beforeUrl && !tab.loading && hasWindowFocus()) {
+                                            observation.put("kind", "new_visible_control").put("verified", true); break
+                                        }
+                                    }
+                                    kotlinx.coroutines.delay(150)
+                                }
+                            }
+                            out.put("observation", observation)
+                            if (a.optString("return_state") == "yes") {
+                                val active = controller.currentTab.value
+                                // A different origin must be inspected in a separate authorized read.
+                                if (active != null && usable(active)) {
+                                    out.put("page", safePage(active))
+                                    if (active === tab && tab.url == beforeUrl && !tab.loading && tab.isWebEngineCreated) {
+                                        val fresh = tab.webEngine.bridgeDocument(org.json.JSONObject()
+                                            .put("action", "state").put("expected_url", beforeUrl))
+                                        if (!fresh.has("error") && usable(tab) && tab.url == beforeUrl && !tab.loading)
+                                            out.put("after_state", bindState(tab, fresh))
+                                    }
+                                }
+                            }
+                        } else if (document.has("error")) {
+                            val stage = document.optString("error_stage")
+                            val delivery = document.optString("delivery")
+                            val uncertain = delivery == "unknown" && action in listOf("page.locate", "page.form", "page.click", "page.fill", "page.fill_snippet", "page.select", "page.check")
+                            out.put("state", if (uncertain) "input_requested" else "rejected").put("error", document.optString("error").take(100))
+                            if (stage in setOf("document_url_mismatch","document_identity_mismatch","body_replaced","url_changed_during_locate","document_hidden","document_ready_again","document_port_replaced","document_port_disconnected","navigation_started","reply_timeout","reply_too_large","post_message_failed")) out.put("error_stage",stage)
+                            if (delivery in setOf("unknown","not_dispatched")) out.put("delivery",delivery)
+                        } else {
+                            out.put("document", document)
+                            if (action in listOf("page.locate", "page.form", "page.click", "page.fill", "page.fill_snippet", "page.select", "page.check")) out.put("state", "input_requested")
+                        }
+    }
+
+    private suspend fun bridgeLegacyCopy(a: org.json.JSONObject, out: org.json.JSONObject, current: () -> com.phlox.tvwebbrowser.model.BrowserTab, usable: (com.phlox.tvwebbrowser.model.BrowserTab) -> Boolean) {
+                        require(BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
+                        val tab=current()
+                        require(usable(tab)&&!tab.loading&&tab.isWebEngineCreated&&BridgeRuntime.readerAllowed(this@MainActivity))
+                        val original=tab.url
+                        val text=a.getString("text")
+                        require(text.isNotBlank()&&text.length<=4000)
+                        val found=tab.webEngine.bridgeDocument(org.json.JSONObject().put("action","copy_fragment")
+                            .put("expected_url",original).put("text",text).put("select",a.optBoolean("select",false)))
+                        require(!found.has("error")&&usable(tab)&&tab.url==original&&!tab.loading)
+                        val verified=found.getString("text")
+                        require(verified.isNotBlank()&&verified.length<=4000)
+                        copyToClipboard(verified)
+                        out.put("copied_chars",verified.length).put("selected",found.optBoolean("selected"))
+    }
+
+    private suspend fun bridgeLegacyMedia(action: String, a: org.json.JSONObject, out: org.json.JSONObject, current: () -> com.phlox.tvwebbrowser.model.BrowserTab) {
+                        require(a.has("expected_url"))
+                        val tab = current()
+                        val aiEnabled=BridgeConfig.read(this@MainActivity)?.browserAiControl == true
+                        val extra=action in setOf("media.configure","media.pip","media.download")
+                        if(extra)require(aiEnabled)
+                        if(aiEnabled && shell.bridgeNativeMediaActive()) {
+                            require(BridgeRuntime.readerAllowed(this@MainActivity) && !tab.incognito &&
+                                tab.url==a.getString("expected_url")) { "media_unavailable" }
+                            val native=if(action=="media.pip") {
+                                val currentPlayer=shell.bridgeNativeMedia("media.status",a) ?: error("media_unavailable")
+                                require(currentPlayer.optJSONObject("media")?.optBoolean("pip_available")==true) { "pip_unavailable" }
+                                val expected=tab.url
+                                bridgeAfterAck={
+                                    if(controller.currentTab.value===tab && tab.url==expected && hasWindowFocus() &&
+                                        BridgeRuntime.readerAllowed(this@MainActivity) && shell.bridgeNativeMediaActive())
+                                        lifecycleScope.launch { shell.bridgeNativeMedia(action,a) }
+                                }
+                                org.json.JSONObject().put("requested",true)
+                            } else shell.bridgeNativeMedia(action,a) ?: error("media_unavailable")
+                            if(native.has("error")) {
+                                out.put("state","rejected").put("error",native.getString("error"))
+                            } else if(native.optBoolean("requested")) {
+                                out.put("state","input_requested")
+                            } else {
+                                out.put("media",native.getJSONObject("media"))
+                                    .put("observation",org.json.JSONObject().put("verified",native.optBoolean("verified")).put("kind","media_state"))
+                                if(action!="media.status")out.put("state","input_requested")
+                            }
+                        } else {
+                        require(!extra) { "media_operation_unavailable" }
+                        require((isFullscreen || !shell.takesDpad()) && !tab.incognito && !tab.loading && tab.isWebEngineCreated)
+                        val media = tab.webEngine as? com.phlox.tvwebbrowser.webengine.MediaPlaybackSupport
+                            ?: error("media_unsupported")
+                        val before = media.mediaState.value ?: error("media_unavailable")
+                        val started = android.os.SystemClock.elapsedRealtime()
+                        val target = a.optInt("position_seconds", 0).toDouble()
+                        when (action) {
+                            "media.play" -> media.resumePlayback()
+                            "media.pause" -> media.pausePlayback()
+                            "media.seek" -> {
+                                require(!before.live && before.duration != null && target <= before.duration!!)
+                                media.seekTo(target)
+                            }
+                        }
+                        fun matches(state: com.phlox.tvwebbrowser.webengine.MediaState): Boolean {
+                            if (state.source != before.source) return false
+                            return when (action) {
+                                "media.play" -> state.playing
+                                "media.pause" -> !state.playing
+                                "media.seek" -> state.at >= started && kotlin.math.abs(state.positionAt(android.os.SystemClock.elapsedRealtime()) - target) <= 2.0
+                                else -> true
+                            }
+                        }
+                        val observed = if (action == "media.status") before else kotlinx.coroutines.withTimeoutOrNull(2500L) {
+                            var state = media.mediaState.value
+                            while (state == null || !matches(state)) {
+                                kotlinx.coroutines.delay(100)
+                                state = media.mediaState.value
+                            }
+                            state
+                        }
+                        require(controller.currentTab.value === tab && tab.url == a.getString("expected_url") && !tab.loading)
+                        val state = observed ?: media.mediaState.value
+                        if (state != null && state.source == before.source) {
+                            val position = state.positionAt(android.os.SystemClock.elapsedRealtime())
+                            out.put("media", org.json.JSONObject().put("playing", state.playing)
+                                .put("position_seconds", if (position.isFinite()) position else org.json.JSONObject.NULL)
+                                .put("duration_seconds", state.duration?.takeIf { it.isFinite() } ?: org.json.JSONObject.NULL)
+                                .put("fullscreen", state.fullscreen).put("muted", state.muted).put("live", state.live))
+                        }
+                        if (action != "media.status") out.put("state", "input_requested")
+                        out.put("observation", org.json.JSONObject().put("verified", observed != null).put("kind", "media_state"))
+                        }
+    }
+
+    private suspend fun bridgeLegacyTabs(steps: org.json.JSONArray, a: org.json.JSONObject, out: org.json.JSONObject) {
+                        require(steps.length()==1 && BridgeConfig.read(this@MainActivity)?.browserAiControl==true)
+                        val mode=a.getString("mode")
+                        require(mode in setOf("close","pin","unpin","reorder"))
+                        val items=a.getJSONArray("items")
+                        require(items.length() in 1..25)
+                        val before=controller.tabsStates.toList()
+                        val plan=ArrayList<Pair<com.phlox.tvwebbrowser.model.BrowserTab,String>>()
+                        val ids=HashSet<Long>()
+                        for(n in 0 until items.length()) {
+                            val item=items.getJSONObject(n)
+                            val tab=before.getOrNull(item.getInt("index")) ?: error("tab_not_found")
+                            val url=item.getString("tab_url")
+                            require(tab.id!=0L && tab.id.toString()==item.getString("id") &&
+                                ids.add(tab.id) && !tab.incognito && BridgeGeneratedPage.publicUrl(tab.url)==url) { "tab_changed" }
+                            if(mode=="close")require(!tab.pinned) { "tab_pinned" }
+                            plan+=tab to url
+                        }
+                        val applied=org.json.JSONArray()
+                        out.put("applied",applied)
+                        if(mode=="reorder"){
+                            val ordered=plan.map{it.first}
+                            require(before.size==ordered.size && controller.commitTabMove(before,ordered)) { "tab_order_changed" }
+                            ordered.forEach { applied.put(it.id.toString()) }
+                        }else for((tab,url) in plan){
+                            if(tab !in controller.tabsStates || tab.incognito || BridgeGeneratedPage.publicUrl(tab.url)!=url ||
+                                mode=="close"&&tab.pinned){
+                                out.put("state","rejected").put("error","tab_changed");break
+                            }
+                            if(mode=="close")controller.closeTab(tab)
+                            else if(tab.pinned!=(mode=="pin"))controller.setTabPinned(tab,mode=="pin")
+                            if(if(mode=="close")tab in controller.tabsStates else tab.pinned!=(mode=="pin")){
+                                out.put("state","rejected").put("error","tab_write_unconfirmed");break
+                            }
+                            applied.put(tab.id.toString())
+                        }
+                        controller.awaitBridgeTabPersistence()
+    }
+
+    private suspend fun bridgeLegacyBookmarks(steps: org.json.JSONArray, a: org.json.JSONObject, out: org.json.JSONObject, folder: suspend (Long) -> Long) {
+        val favorites = TVBro.container.data.favorites
+                        require(steps.length()==1 && BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
+                        val mode=a.getString("mode")
+                        require(mode in setOf("move","delete","reorder"))
+                        val items=a.getJSONArray("items")
+                        require(items.length() in 1..25 && (mode!="delete") == a.has("folder_id"))
+                        val destination=if(mode!="delete") folder(a.getString("folder_id").toLong()) else null
+                        val plan=ArrayList<Triple<com.phlox.tvwebbrowser.model.FavoriteItem,String,Long>>()
+                        val ids=HashSet<Long>()
+                        for(n in 0 until items.length()) {
+                            val obj=items.getJSONObject(n)
+                            require(obj.keys().asSequence().toSet()==setOf("id","expected_title","expected_folder_id"))
+                            val id=obj.getString("id").toLong()
+                            require(ids.add(id))
+                            val item=favorites.get(id) ?: error("bookmark_not_found")
+                            val title=obj.getString("expected_title")
+                            val parent=obj.getString("expected_folder_id").toLong()
+                            require(item.title.orEmpty()==title && favorites.folderOf(item)==parent) { "bookmark_changed" }
+                            if(mode=="delete")require(!item.isFolder || favorites.children(item.id).isEmpty()) { "folder_not_empty" }
+                            if(mode=="move" && item.isFolder) {
+                                require(destination!=com.phlox.tvwebbrowser.data.FavoritesRepository.HOME_PAGE)
+                                var ancestor=requireNotNull(destination)
+                                val visited=HashSet<Long>()
+                                while(ancestor!=com.phlox.tvwebbrowser.data.FavoritesRepository.ROOT && ancestor!=com.phlox.tvwebbrowser.data.FavoritesRepository.HOME_PAGE) {
+                                    require(ancestor!=item.id && visited.add(ancestor)) { "invalid_folder_move" }
+                                    ancestor=favorites.folderOf(favorites.get(ancestor) ?: error("folder_not_found"))
+                                }
+                            }
+                            plan+=Triple(item,title,parent)
+                        }
+                        val applied=org.json.JSONArray()
+                        out.put("applied",applied)
+                        if(mode=="reorder") {
+                            val dest=requireNotNull(destination)
+                            val before=favorites.children(dest)
+                            require(plan.all { it.third==dest } && before.map{it.id}.toSet()==ids) { "bookmark_order_changed" }
+                            // The native UI always puts folders before links.
+                            val ordered=plan.map{it.first}
+                            require(ordered==ordered.sortedByDescending{it.isFolder}) { "folders_must_precede_links" }
+                            for((index,item) in ordered.withIndex()) {
+                                val current=favorites.children(dest)
+                                val at=current.indexOfFirst{it.id==item.id}
+                                if(current.map{it.id}.toSet()!=ids || at<0 ||
+                                    current[at].title.orEmpty()!=plan[index].second) {
+                                    out.put("state","rejected").put("error","bookmark_order_changed");break
+                                }
+                                if(at!=index && !favorites.move(current[at],index-at)) {
+                                    out.put("state","rejected").put("error","bookmark_order_unconfirmed");break
+                                }
+                                if(favorites.children(dest).getOrNull(index)?.id!=item.id) {
+                                    out.put("state","rejected").put("error","bookmark_order_unconfirmed");break
+                                }
+                                applied.put(item.id.toString())
+                            }
+                            if(favorites.children(dest).map{it.id}!=ordered.map{it.id})
+                                out.put("state","rejected").put("error","bookmark_order_unconfirmed")
+                        } else for((item,title,parent) in plan) {
+                            val live=favorites.get(item.id)
+                            if(live==null||live.title.orEmpty()!=title||favorites.folderOf(live)!=parent||
+                                mode=="delete"&&live.isFolder&&favorites.children(live.id).isNotEmpty()) {
+                                out.put("state","rejected").put("error","bookmark_changed"); break
+                            }
+                            try {
+                                if(mode=="move"){
+                                    if(!favorites.moveTo(live,requireNotNull(destination))) {
+                                        out.put("state","rejected").put("error","invalid_folder_move"); break
+                                    }
+                                    require(favorites.get(live.id)?.let { favorites.folderOf(it)==destination }==true)
+                                } else {
+                                    favorites.delete(live)
+                                    require(favorites.get(live.id)==null)
+                                }
+                                applied.put(live.id.toString())
+                            } catch(e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { out.put("state","rejected").put("error","bookmark_write_unconfirmed"); break }
+                        }
+    }
+
     private suspend fun executeBridgeLegacy(command: org.json.JSONObject): org.json.JSONObject {
         bridgeAfterAck = null
         require(space == BrowserSpace.MAIN && !com.phlox.tvwebbrowser.AppContext.kidsProfile) { "profile_unavailable" }
@@ -847,88 +1281,7 @@
                             .put("host", host).put("policy", kind).put("mode", mode)
                     }
                     "page.workflow" -> {
-                        require(steps.length() == 1 && a.has("expected_url"))
-                        val tab = current()
-                        val url = a.getString("expected_url")
-                        val rawUrl=tab.url
-                        require(BridgeGeneratedPage.publicUrl(rawUrl)==url || rawUrl==url)
-                        val initialForm=a.optJSONObject("form")
-                        if(initialForm!=null)require(BridgeConfig.read(this@MainActivity)?.browserAiControl==true)
-                        val items = a.getJSONArray("items")
-                        require(items.length() in 1..3)
-                        // Validate every item before the first mutation.
-                        for (n in 0 until items.length()) {
-                            val item = items.getJSONObject(n)
-                            require(item.getString("action") == "click")
-                            val label = item.getString("label").trim()
-                            val verify = item.getString("verify_label").trim()
-                            require(label.length in 1..120 && verify.length in 1..120 && !label.equals(verify, true))
-                            require(item.optString("scope", "document") in listOf("document", "viewport"))
-                            require(item.optInt("observe_ms", 1200) in 200..6000)
-                            require(!item.has("tag") || item.getString("tag") in listOf("a","button","summary","input","div","span","li"))
-                        }
-                        fun sameWorkflowPage() = controller.currentTab.value === tab && tab.url == rawUrl &&
-                            !tab.incognito && !tab.loading && tab.isWebEngineCreated && hasWindowFocus() &&
-                            !shell.takesDpad() && !isFinishing && space == BrowserSpace.MAIN && !switchingSpace && !isFullscreen &&
-                            !com.phlox.tvwebbrowser.AppContext.kidsProfile
-                        require(sameWorkflowPage())
-                        val deadline = android.os.SystemClock.elapsedRealtime() + 7000L
-                        val ready = tab.webEngine.bridgeDocument(org.json.JSONObject().put("action", "ready").put("expected_url", url))
-                        val documentId = ready.optString("document_id")
-                        require(ready.optBoolean("ready") && documentId.isNotEmpty() && sameWorkflowPage())
-                        val workflowRows = org.json.JSONArray()
-                        var verifiedCount = 0
-                        var reason = "finished"
-                        val total=items.length()+(if(initialForm!=null)1 else 0)
-                        if(initialForm!=null) {
-                            require(initialForm.keys().asSequence().toSet()==setOf("snapshot_id","items"))
-                            val fields=initialForm.getJSONArray("items")
-                            require(fields.length() in 1..8 && (0 until fields.length()).all{
-                                fields.getJSONObject(it).optString("action") in setOf("fill","select","check")
-                            })
-                            val args=org.json.JSONObject(initialForm.toString()).put("expected_url",url)
-                                .put("action","form").put("expected_document_id",documentId)
-                            val result=tab.webEngine.bridgeDocument(args)
-                            val observed=result.optBoolean("observed") && result.optInt("remaining_items",-1)==0
-                            workflowRows.put(org.json.JSONObject().put("index",0).put("state",result.optString("state","rejected")).put("observed",observed))
-                            if(observed && sameWorkflowPage())verifiedCount++ else reason="form_unverified"
-                        }
-                        for (n in 0 until items.length()) {
-                            if(reason!="finished")break
-                            if (!sameWorkflowPage()) { reason = "page_or_browser_changed"; break }
-                            if (android.os.SystemClock.elapsedRealtime() >= deadline) { reason = "time_budget"; break }
-                            val item = items.getJSONObject(n)
-                            val args = org.json.JSONObject().put("expected_url", url)
-                                .put("expected_document_id", documentId).put("operation", "click")
-                                .put("label", item.getString("label")).put("verify_label", item.getString("verify_label"))
-                                .put("scope", item.optString("scope", "document")).put("observe_ms", item.optInt("observe_ms", 1200).coerceAtMost((deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(200L).toInt()))
-                            if (item.has("tag")) args.put("tag", item.getString("tag"))
-                            // Reuse the existing guarded locate and observation path; do not retry an uncertain click.
-                            val command = org.json.JSONObject().put("steps", org.json.JSONArray().put(
-                                org.json.JSONObject().put("action", "page.locate").put("args", args)))
-                            val result = executeBridge(command)
-                            val row = result.optJSONArray("results")?.optJSONObject(0)
-                            val observed = row?.optJSONObject("observation")?.optBoolean("verified") == true
-                            val compact = org.json.JSONObject().put("index", n+(if(initialForm!=null)1 else 0)).put("state", row?.optString("state") ?: "unavailable")
-                                .put("observed", observed)
-                            row?.optString("error")?.takeIf { it.isNotEmpty() }?.let { compact.put("error", it) }
-                            row?.optJSONObject("observation")?.optString("kind")?.let { compact.put("observation", it) }
-                            workflowRows.put(compact)
-                            if (!observed) { reason = if (row?.optString("state") == "rejected") "rejected" else "effect_unverified"; break }
-                            if (!sameWorkflowPage()) { reason = "page_or_browser_changed"; break }
-                            val after = tab.webEngine.bridgeDocument(org.json.JSONObject().put("action", "ready").put("expected_url", url))
-                            if (!sameWorkflowPage() || !after.optBoolean("ready") || after.optString("document_id") != documentId) {
-                                reason = "document_changed"; break
-                            }
-                            verifiedCount++
-                        }
-                        val verified = verifiedCount == total
-                        out.put("state", if (workflowRows.length() == 0) "rejected" else "input_requested")
-                            .put("workflow", org.json.JSONObject().put("items", workflowRows).put("verified", verified)
-                                .put("verified_items", verifiedCount).put("remaining_items", total - workflowRows.length())
-                                .put("stop_reason", reason))
-                            .put("observation", org.json.JSONObject().put("verified", verified)
-                                .put("kind", if (verified) "workflow_verified" else reason))
+                        bridgeLegacyWorkflow(steps, a, out, ::current)
                     }
                     "page.state" -> {
                         val tab = current()
@@ -950,155 +1303,10 @@
                         }
                     }
                     "page.inspect", "page.controls", "page.locate", "page.form", "page.click", "page.fill", "page.fill_snippet", "page.read", "page.select", "page.check" -> {
-                        val tab = current()
-                        require(!shell.takesDpad() && !tab.incognito && !tab.loading && tab.isWebEngineCreated) { "document_unavailable" }
-                        require(a.has("expected_url")) { "expected_url_required" }
-                        val request = org.json.JSONObject(a.toString()).put("action", action.substringAfter('.'))
-                        if (action == "page.fill_snippet") {
-                            val entry = snippets.read(a.getString("snippet_id"), a.getInt("revision"))
-                            require(controller.currentTab.value === tab && tab.url == a.getString("expected_url") &&
-                                !tab.loading && hasWindowFocus() && space == BrowserSpace.MAIN && !tab.incognito)
-                            request.remove("snippet_id")
-                            request.remove("revision")
-                            request.put("text", entry.getString("text"))
-                        }
-                        if (action == "page.form") {
-                            val items = a.getJSONArray("items")
-                            require(items.length() in 1..8)
-                            val resolved = org.json.JSONArray()
-                            var textSize = 0
-                            for (n in 0 until items.length()) {
-                                val item = org.json.JSONObject(items.getJSONObject(n).toString())
-                                if (item.getString("action") == "fill_snippet") {
-                                    val entry = snippets.read(item.getString("snippet_id"), item.getInt("revision"))
-                                    item.remove("snippet_id"); item.remove("revision")
-                                    item.put("text",entry.getString("text"))
-                                }
-                                textSize += item.optString("text").length
-                                require(textSize <= 12000) { "form_text_limit" }
-                                resolved.put(item)
-                            }
-                            require(controller.currentTab.value === tab && (tab.url == a.getString("expected_url") || BridgeGeneratedPage.publicUrl(tab.url)==a.getString("expected_url")) &&
-                                !tab.loading && hasWindowFocus() && !shell.takesDpad() && !tab.incognito &&
-                                space == BrowserSpace.MAIN && !switchingSpace && !isFullscreen)
-                            request.put("items",resolved)
-                        }
-                        val observeMs = if (action == "page.locate" && a.optString("operation") == "click")
-                            a.optInt("observe_ms", if (a.optString("return_state") == "yes") 1200 else 0).coerceIn(0, 6000) else 0
-                        request.remove("return_state")
-                        if (observeMs > 0) request.put("observe_ms", observeMs)
-                        val beforeIds = if (observeMs > 0) controller.tabsStates.map { it.id }.toSet() else emptySet()
-                        val beforeUrl = tab.url
-                        val beforeBlocked = tab.blockedPopups
-                        val document = tab.webEngine.bridgeDocument(request)
-                        if (document.has("url")) document.put("url", bridgeSafePageUrl(beforeUrl))
-                        if (observeMs > 0 && (!document.has("error") ||
-                                document.optString("delivery") == "unknown")) {
-                            // A disconnected port can lose a click receipt after navigation. Never replay.
-                            val acknowledged = !document.has("error")
-                            val token = document.optString("observation_id")
-                            document.remove("observation_id")
-                            out.put("state", "input_requested").put("document", document)
-                            val observation = org.json.JSONObject().put("verified", false)
-                                .put("kind", if (acknowledged) "not_observed" else "ack_uncertain")
-                            fun safeLocation(url: String): String = try {
-                                val uri = android.net.Uri.parse(url)
-                                if (uri.scheme in listOf("https", "http") && uri.host != null)
-                                    (uri.scheme + "://" + uri.host + (if (uri.port >= 0) ":" + uri.port else "")).take(300)
-                                else if (url == "about:blank") url else "other"
-                            } catch (_: Exception) { "other" }
-                            kotlinx.coroutines.withTimeoutOrNull(observeMs.toLong()) {
-                                while (true) {
-                                    if (!hasWindowFocus() || isFinishing || space != BrowserSpace.MAIN ||
-                                        switchingSpace || shell.takesDpad() || isFullscreen) {
-                                        observation.put("kind", "browser_state_changed")
-                                        break
-                                    }
-                                    val active = controller.currentTab.value
-                                    if (active == null || active.incognito) {
-                                        observation.put("kind", "browser_state_changed"); break
-                                    }
-                                    val newTabs = controller.tabsStates.filter { it.id !in beforeIds && !it.incognito }
-                                    if (active !== tab || newTabs.isNotEmpty()) {
-                                        val candidate = newTabs.singleOrNull()
-                                        if (candidate != null && active === candidate && candidate.openerTab === tab && controller.tabsStates.any { it.id == tab.id }) {
-                                            observation.put("kind", "new_tab_observed").put("tab_id", candidate.id.toString())
-                                                .put("origin", safeLocation(candidate.url)).put("loading", candidate.loading)
-                                            // A blank popup may still be redirecting; do not inspect a new origin automatically.
-                                            if (candidate.loading || candidate.url == "about:blank" || candidate.url.isBlank()) {
-                                                kotlinx.coroutines.delay(100); continue
-                                            }
-                                        } else observation.put("kind", "tab_state_changed")
-                                        break
-                                    }
-                                    if (tab.url != beforeUrl) {
-                                        observation.put("kind", "navigation_observed").put("tab_id", tab.id.toString())
-                                            .put("origin", safeLocation(tab.url)).put("loading", tab.loading)
-                                        if (tab.loading) { kotlinx.coroutines.delay(100); continue }
-                                        break
-                                    }
-                                    if (tab.loading) {
-                                        observation.put("kind", "loading_observed")
-                                        kotlinx.coroutines.delay(100); continue
-                                    }
-                                    if (tab.blockedPopups > beforeBlocked) {
-                                        observation.put("kind", "popup_blocked").put("count", tab.blockedPopups-beforeBlocked); break
-                                    }
-                                    if (acknowledged && document.optBoolean("observed")) {
-                                        observation.put("kind", "new_visible_control").put("verified", true); break
-                                    }
-                                    if (token.isNotEmpty() && tab.isWebEngineCreated) {
-                                        val probe = tab.webEngine.bridgeDocument(org.json.JSONObject()
-                                            .put("action", "probe_observation").put("expected_url", beforeUrl)
-                                            .put("observation_id", token))
-                                        if (probe.optBoolean("observed") && controller.currentTab.value === tab &&
-                                            tab.url == beforeUrl && !tab.loading && hasWindowFocus()) {
-                                            observation.put("kind", "new_visible_control").put("verified", true); break
-                                        }
-                                    }
-                                    kotlinx.coroutines.delay(150)
-                                }
-                            }
-                            out.put("observation", observation)
-                            if (a.optString("return_state") == "yes") {
-                                val active = controller.currentTab.value
-                                // A different origin must be inspected in a separate authorized read.
-                                if (active != null && usable(active)) {
-                                    out.put("page", safePage(active))
-                                    if (active === tab && tab.url == beforeUrl && !tab.loading && tab.isWebEngineCreated) {
-                                        val fresh = tab.webEngine.bridgeDocument(org.json.JSONObject()
-                                            .put("action", "state").put("expected_url", beforeUrl))
-                                        if (!fresh.has("error") && usable(tab) && tab.url == beforeUrl && !tab.loading)
-                                            out.put("after_state", bindState(tab, fresh))
-                                    }
-                                }
-                            }
-                        } else if (document.has("error")) {
-                            val stage = document.optString("error_stage")
-                            val delivery = document.optString("delivery")
-                            val uncertain = delivery == "unknown" && action in listOf("page.locate", "page.form", "page.click", "page.fill", "page.fill_snippet", "page.select", "page.check")
-                            out.put("state", if (uncertain) "input_requested" else "rejected").put("error", document.optString("error").take(100))
-                            if (stage in setOf("document_url_mismatch","document_identity_mismatch","body_replaced","url_changed_during_locate","document_hidden","document_ready_again","document_port_replaced","document_port_disconnected","navigation_started","reply_timeout","reply_too_large","post_message_failed")) out.put("error_stage",stage)
-                            if (delivery in setOf("unknown","not_dispatched")) out.put("delivery",delivery)
-                        } else {
-                            out.put("document", document)
-                            if (action in listOf("page.locate", "page.form", "page.click", "page.fill", "page.fill_snippet", "page.select", "page.check")) out.put("state", "input_requested")
-                        }
+                        bridgeLegacyDocument(action, a, out, ::current, ::usable, ::safePage, ::bindState, snippets)
                     }
                     "page.copy" -> {
-                        require(BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
-                        val tab=current()
-                        require(usable(tab)&&!tab.loading&&tab.isWebEngineCreated&&BridgeRuntime.readerAllowed(this@MainActivity))
-                        val original=tab.url
-                        val text=a.getString("text")
-                        require(text.isNotBlank()&&text.length<=4000)
-                        val found=tab.webEngine.bridgeDocument(org.json.JSONObject().put("action","copy_fragment")
-                            .put("expected_url",original).put("text",text).put("select",a.optBoolean("select",false)))
-                        require(!found.has("error")&&usable(tab)&&tab.url==original&&!tab.loading)
-                        val verified=found.getString("text")
-                        require(verified.isNotBlank()&&verified.length<=4000)
-                        copyToClipboard(verified)
-                        out.put("copied_chars",verified.length).put("selected",found.optBoolean("selected"))
+                        bridgeLegacyCopy(a, out, ::current, ::usable)
                     }
                     "page.download" -> {
                         require(steps.length() == 1 && policy.downloads && a.has("expected_url"))
@@ -1191,79 +1399,7 @@
                         if(playDetected)out.put("state","input_requested")
                     }
                     "media.status", "media.play", "media.pause", "media.seek", "media.configure", "media.pip", "media.download" -> {
-                        require(a.has("expected_url"))
-                        val tab = current()
-                        val aiEnabled=BridgeConfig.read(this@MainActivity)?.browserAiControl == true
-                        val extra=action in setOf("media.configure","media.pip","media.download")
-                        if(extra)require(aiEnabled)
-                        if(aiEnabled && shell.bridgeNativeMediaActive()) {
-                            require(BridgeRuntime.readerAllowed(this@MainActivity) && !tab.incognito &&
-                                tab.url==a.getString("expected_url")) { "media_unavailable" }
-                            val native=if(action=="media.pip") {
-                                val currentPlayer=shell.bridgeNativeMedia("media.status",a) ?: error("media_unavailable")
-                                require(currentPlayer.optJSONObject("media")?.optBoolean("pip_available")==true) { "pip_unavailable" }
-                                val expected=tab.url
-                                bridgeAfterAck={
-                                    if(controller.currentTab.value===tab && tab.url==expected && hasWindowFocus() &&
-                                        BridgeRuntime.readerAllowed(this@MainActivity) && shell.bridgeNativeMediaActive())
-                                        lifecycleScope.launch { shell.bridgeNativeMedia(action,a) }
-                                }
-                                org.json.JSONObject().put("requested",true)
-                            } else shell.bridgeNativeMedia(action,a) ?: error("media_unavailable")
-                            if(native.has("error")) {
-                                out.put("state","rejected").put("error",native.getString("error"))
-                            } else if(native.optBoolean("requested")) {
-                                out.put("state","input_requested")
-                            } else {
-                                out.put("media",native.getJSONObject("media"))
-                                    .put("observation",org.json.JSONObject().put("verified",native.optBoolean("verified")).put("kind","media_state"))
-                                if(action!="media.status")out.put("state","input_requested")
-                            }
-                        } else {
-                        require(!extra) { "media_operation_unavailable" }
-                        require((isFullscreen || !shell.takesDpad()) && !tab.incognito && !tab.loading && tab.isWebEngineCreated)
-                        val media = tab.webEngine as? com.phlox.tvwebbrowser.webengine.MediaPlaybackSupport
-                            ?: error("media_unsupported")
-                        val before = media.mediaState.value ?: error("media_unavailable")
-                        val started = android.os.SystemClock.elapsedRealtime()
-                        val target = a.optInt("position_seconds", 0).toDouble()
-                        when (action) {
-                            "media.play" -> media.resumePlayback()
-                            "media.pause" -> media.pausePlayback()
-                            "media.seek" -> {
-                                require(!before.live && before.duration != null && target <= before.duration!!)
-                                media.seekTo(target)
-                            }
-                        }
-                        fun matches(state: com.phlox.tvwebbrowser.webengine.MediaState): Boolean {
-                            if (state.source != before.source) return false
-                            return when (action) {
-                                "media.play" -> state.playing
-                                "media.pause" -> !state.playing
-                                "media.seek" -> state.at >= started && kotlin.math.abs(state.positionAt(android.os.SystemClock.elapsedRealtime()) - target) <= 2.0
-                                else -> true
-                            }
-                        }
-                        val observed = if (action == "media.status") before else kotlinx.coroutines.withTimeoutOrNull(2500L) {
-                            var state = media.mediaState.value
-                            while (state == null || !matches(state)) {
-                                kotlinx.coroutines.delay(100)
-                                state = media.mediaState.value
-                            }
-                            state
-                        }
-                        require(controller.currentTab.value === tab && tab.url == a.getString("expected_url") && !tab.loading)
-                        val state = observed ?: media.mediaState.value
-                        if (state != null && state.source == before.source) {
-                            val position = state.positionAt(android.os.SystemClock.elapsedRealtime())
-                            out.put("media", org.json.JSONObject().put("playing", state.playing)
-                                .put("position_seconds", if (position.isFinite()) position else org.json.JSONObject.NULL)
-                                .put("duration_seconds", state.duration?.takeIf { it.isFinite() } ?: org.json.JSONObject.NULL)
-                                .put("fullscreen", state.fullscreen).put("muted", state.muted).put("live", state.live))
-                        }
-                        if (action != "media.status") out.put("state", "input_requested")
-                        out.put("observation", org.json.JSONObject().put("verified", observed != null).put("kind", "media_state"))
-                        }
+                        bridgeLegacyMedia(action, a, out, ::current)
                     }
                     "page.wait_ready" -> {
                         require(steps.length() == 1)
@@ -1540,42 +1676,7 @@
                         } else out.put("state", "navigation_requested")
                     }
                     "tabs.batch" -> {
-                        require(steps.length()==1 && BridgeConfig.read(this@MainActivity)?.browserAiControl==true)
-                        val mode=a.getString("mode")
-                        require(mode in setOf("close","pin","unpin","reorder"))
-                        val items=a.getJSONArray("items")
-                        require(items.length() in 1..25)
-                        val before=controller.tabsStates.toList()
-                        val plan=ArrayList<Pair<com.phlox.tvwebbrowser.model.BrowserTab,String>>()
-                        val ids=HashSet<Long>()
-                        for(n in 0 until items.length()) {
-                            val item=items.getJSONObject(n)
-                            val tab=before.getOrNull(item.getInt("index")) ?: error("tab_not_found")
-                            val url=item.getString("tab_url")
-                            require(tab.id!=0L && tab.id.toString()==item.getString("id") &&
-                                ids.add(tab.id) && !tab.incognito && BridgeGeneratedPage.publicUrl(tab.url)==url) { "tab_changed" }
-                            if(mode=="close")require(!tab.pinned) { "tab_pinned" }
-                            plan+=tab to url
-                        }
-                        val applied=org.json.JSONArray()
-                        out.put("applied",applied)
-                        if(mode=="reorder"){
-                            val ordered=plan.map{it.first}
-                            require(before.size==ordered.size && controller.commitTabMove(before,ordered)) { "tab_order_changed" }
-                            ordered.forEach { applied.put(it.id.toString()) }
-                        }else for((tab,url) in plan){
-                            if(tab !in controller.tabsStates || tab.incognito || BridgeGeneratedPage.publicUrl(tab.url)!=url ||
-                                mode=="close"&&tab.pinned){
-                                out.put("state","rejected").put("error","tab_changed");break
-                            }
-                            if(mode=="close")controller.closeTab(tab)
-                            else if(tab.pinned!=(mode=="pin"))controller.setTabPinned(tab,mode=="pin")
-                            if(if(mode=="close")tab in controller.tabsStates else tab.pinned!=(mode=="pin")){
-                                out.put("state","rejected").put("error","tab_write_unconfirmed");break
-                            }
-                            applied.put(tab.id.toString())
-                        }
-                        controller.awaitBridgeTabPersistence()
+                        bridgeLegacyTabs(steps, a, out)
                     }
                     "tabs.select", "tabs.close" -> {
                         val tab = controller.tabsStates.getOrNull(a.getInt("index")) ?: error("tab_not_found")
@@ -1983,81 +2084,7 @@
                         out.put("item", bookmark(item))
                     }
                     "bookmarks.batch" -> {
-                        require(steps.length()==1 && BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
-                        val mode=a.getString("mode")
-                        require(mode in setOf("move","delete","reorder"))
-                        val items=a.getJSONArray("items")
-                        require(items.length() in 1..25 && (mode!="delete") == a.has("folder_id"))
-                        val destination=if(mode!="delete") folder(a.getString("folder_id").toLong()) else null
-                        val plan=ArrayList<Triple<com.phlox.tvwebbrowser.model.FavoriteItem,String,Long>>()
-                        val ids=HashSet<Long>()
-                        for(n in 0 until items.length()) {
-                            val obj=items.getJSONObject(n)
-                            require(obj.keys().asSequence().toSet()==setOf("id","expected_title","expected_folder_id"))
-                            val id=obj.getString("id").toLong()
-                            require(ids.add(id))
-                            val item=favorites.get(id) ?: error("bookmark_not_found")
-                            val title=obj.getString("expected_title")
-                            val parent=obj.getString("expected_folder_id").toLong()
-                            require(item.title.orEmpty()==title && favorites.folderOf(item)==parent) { "bookmark_changed" }
-                            if(mode=="delete")require(!item.isFolder || favorites.children(item.id).isEmpty()) { "folder_not_empty" }
-                            if(mode=="move" && item.isFolder) {
-                                require(destination!=com.phlox.tvwebbrowser.data.FavoritesRepository.HOME_PAGE)
-                                var ancestor=requireNotNull(destination)
-                                val visited=HashSet<Long>()
-                                while(ancestor!=com.phlox.tvwebbrowser.data.FavoritesRepository.ROOT && ancestor!=com.phlox.tvwebbrowser.data.FavoritesRepository.HOME_PAGE) {
-                                    require(ancestor!=item.id && visited.add(ancestor)) { "invalid_folder_move" }
-                                    ancestor=favorites.folderOf(favorites.get(ancestor) ?: error("folder_not_found"))
-                                }
-                            }
-                            plan+=Triple(item,title,parent)
-                        }
-                        val applied=org.json.JSONArray()
-                        out.put("applied",applied)
-                        if(mode=="reorder") {
-                            val dest=requireNotNull(destination)
-                            val before=favorites.children(dest)
-                            require(plan.all { it.third==dest } && before.map{it.id}.toSet()==ids) { "bookmark_order_changed" }
-                            // The native UI always puts folders before links.
-                            val ordered=plan.map{it.first}
-                            require(ordered==ordered.sortedByDescending{it.isFolder}) { "folders_must_precede_links" }
-                            for((index,item) in ordered.withIndex()) {
-                                val current=favorites.children(dest)
-                                val at=current.indexOfFirst{it.id==item.id}
-                                if(current.map{it.id}.toSet()!=ids || at<0 ||
-                                    current[at].title.orEmpty()!=plan[index].second) {
-                                    out.put("state","rejected").put("error","bookmark_order_changed");break
-                                }
-                                if(at!=index && !favorites.move(current[at],index-at)) {
-                                    out.put("state","rejected").put("error","bookmark_order_unconfirmed");break
-                                }
-                                if(favorites.children(dest).getOrNull(index)?.id!=item.id) {
-                                    out.put("state","rejected").put("error","bookmark_order_unconfirmed");break
-                                }
-                                applied.put(item.id.toString())
-                            }
-                            if(favorites.children(dest).map{it.id}!=ordered.map{it.id})
-                                out.put("state","rejected").put("error","bookmark_order_unconfirmed")
-                        } else for((item,title,parent) in plan) {
-                            val live=favorites.get(item.id)
-                            if(live==null||live.title.orEmpty()!=title||favorites.folderOf(live)!=parent||
-                                mode=="delete"&&live.isFolder&&favorites.children(live.id).isNotEmpty()) {
-                                out.put("state","rejected").put("error","bookmark_changed"); break
-                            }
-                            try {
-                                if(mode=="move"){
-                                    if(!favorites.moveTo(live,requireNotNull(destination))) {
-                                        out.put("state","rejected").put("error","invalid_folder_move"); break
-                                    }
-                                    require(favorites.get(live.id)?.let { favorites.folderOf(it)==destination }==true)
-                                } else {
-                                    favorites.delete(live)
-                                    require(favorites.get(live.id)==null)
-                                }
-                                applied.put(live.id.toString())
-                            } catch(e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (_: Exception) { out.put("state","rejected").put("error","bookmark_write_unconfirmed"); break }
-                        }
+                        bridgeLegacyBookmarks(steps, a, out, ::folder)
                     }
                     "bookmarks.delete" -> {
                         val item = favorites.get(a.getString("id").toLong()) ?: error("bookmark_not_found")

@@ -8,9 +8,31 @@
   // Derive the owned Home's authored hover rules once, without persisting an edit.
   if(!s.paint)s.paint=function(targetId){
    var node=targetId>0?s.nodes.get(targetId):null;
-   if(s.painted&&s.painted!==node)s.painted.removeAttribute('data-tvbridge-home-selected');
+   // The authored search pill has separate input and chooser focus states.
+   // Keep geometry/OK bound to the actual interactive node, but paint the
+   // enclosing rounded form for the query, never the input's square outline.
+   var form=document.getElementById&&document.getElementById('search');
+   var query=form&&form.tagName==='FORM'&&form.querySelector('#query');
+   var chooser=form&&query&&query.tagName==='INPUT'&&form.querySelector('summary.engine-compact');
+   var pill=chooser&&form.contains(query)&&form.contains(chooser)?form:null;
+   var visual=node===query&&pill?pill:node;
+   if(s.painted&&s.painted!==visual)s.painted.removeAttribute('data-tvbridge-home-selected');
    s.painted=null;
-   if(!node||node.isConnected===false)return;
+   if(s.searchPill&&s.searchPill!==pill)s.searchPill.removeAttribute('data-tvbridge-home-search-mode');
+   s.searchPill=null;
+   if(!node||node.isConnected===false){
+    if(pill)pill.removeAttribute('data-tvbridge-home-search-mode');
+    return;
+   }
+   if(pill){
+    var mode=node===query?'field':node===chooser?'chooser':pill.contains(node)?'menu':'outside';
+    // A real provider click focuses summary via the page's own handler.
+    // Clear mismatched actual DOM focus even if the cached geometry snapshot
+    // predates the click/focus event. Never focus another node or start IME.
+    var active=document.activeElement;
+    if(active&&pill.contains(active)&&active!==pill&&active!==node&&!node.contains(active)&&typeof active.blur==='function')active.blur();
+    pill.setAttribute('data-tvbridge-home-search-mode',mode);s.searchPill=pill;
+   }
    if(!s.paintStyle){
     var rules=[],count=0;
     function collect(list,wrappers){
@@ -31,13 +53,20 @@
      try{collect(document.styleSheets[i].cssRules,[]);}catch(_){}
     }
     var style=document.createElement('style');
-    // Author hover rules may only target a wrapper; a selected editable input must
-    // always have an explicit visual mark even if other hover rules exist.
+    // Generic owned Home edits retain the existing visual fallback. The
+    // recognized authored pill paints its form instead of its query input.
     var fallback='input[data-tvbridge-home-selected]:not([type=radio]):not([type=checkbox]),textarea[data-tvbridge-home-selected]{outline:2px solid currentColor!important;outline-offset:-2px!important}';
-    style.textContent=(rules.join('\n')||':where([data-tvbridge-home-selected]){outline:2px solid currentColor;outline-offset:-2px}')+'\n'+fallback;
+    var pillRules=[
+     '#search[data-tvbridge-home-search-mode="field"]{outline-color:var(--tvbridge-focus,currentColor)!important}',
+     '#search[data-tvbridge-home-search-mode]:not([data-tvbridge-home-search-mode="field"]){outline-color:transparent!important}',
+     '#search[data-tvbridge-home-search-mode]:not([data-tvbridge-home-search-mode="chooser"]) .engine-compact{outline-color:transparent!important;background:transparent!important}',
+     '#search[data-tvbridge-home-search-mode="chooser"] .engine-compact[data-tvbridge-home-selected]{outline-color:var(--tvbridge-focus,currentColor)!important}',
+     '#search[data-tvbridge-home-search-mode] #query{outline:none!important;box-shadow:none!important}'
+    ].join('\n');
+    style.textContent=(rules.join('\n')||':where([data-tvbridge-home-selected]){outline:2px solid currentColor;outline-offset:-2px}')+'\n'+fallback+'\n'+pillRules;
     (document.head||document.documentElement).appendChild(style);s.paintStyle=style;
    }
-   node.setAttribute('data-tvbridge-home-selected','');s.painted=node;
+   visual.setAttribute('data-tvbridge-home-selected','');s.painted=visual;
   };
   function id(e){if(!e)return 0;var n=s.ids.get(e);if(!n){n=s.next++;if(n>1000000000)throw Error('id');s.ids.set(e,n);}return n;}
   function marked(e){var c=e&&e.tagName==='LABEL'?e.control:e;return c&&c.tagName==='INPUT'&&

@@ -94,4 +94,70 @@ assert.match(styles[0].textContent,/input\[data-tvbridge-home-selected\].*outlin
 paint(0);assert.equal(search.attrs['data-tvbridge-home-selected'],undefined);
 assert.equal(styles.length,1);
 assert.equal(scanCount,beforePaint);
+
+// Regression for the authored Home pill: its query and provider chooser share
+// a rounded form. Only actual interactive nodes remain in the geometry map.
+const pill=el('FORM',[20,40,500,100],{
+ querySelector(sel){return sel==='#query'?search:sel==='summary.engine-compact'?summary:null;},
+ contains(other){return [this,summary,search,option1,option2].includes(other);},
+ setAttribute(k,v){this.attrs={...this.attrs,[k]:v};},
+ removeAttribute(k){if(this.attrs)delete this.attrs[k];}
+});
+document.getElementById=id=>id==='search'?pill:null;
+let chooserBlur=0;
+summary.blur=()=>{chooserBlur++;document.activeElement=null;};
+const selection='data-tvbridge-home-selected', mode='data-tvbridge-home-search-mode';
+document.activeElement=summary; // delayed native focus after provider menu's handler
+paint(searchId);
+assert.equal(pill.attrs[mode],'field');
+assert.equal(pill.attrs[selection],'');
+assert.equal(search.attrs[selection],undefined);
+assert.equal(summary.attrs[selection],undefined);
+assert.equal(chooserBlur,1);
+assert.match(styles[0].textContent,/#search\[data-tvbridge-home-search-mode="field"\]\{outline-color:var\(--tvbridge-focus,currentColor\)!important\}/);
+assert.match(styles[0].textContent,/#search\[data-tvbridge-home-search-mode\]:not\(\[data-tvbridge-home-search-mode="field"\]\)\{outline-color:transparent!important\}/);
+assert.match(styles[0].textContent,/\.engine-compact\{outline-color:transparent!important;background:transparent!important\}/);
+assert.match(styles[0].textContent,/#query\{outline:none!important;box-shadow:none!important\}/);
+document.activeElement=search;
+paint(sid);
+assert.equal(pill.attrs[mode],'chooser');
+assert.equal(pill.attrs[selection],undefined);
+assert.equal(summary.attrs[selection],'');
+assert.equal(blur,2);
+document.activeElement=summary;
+paint(lid);
+assert.equal(pill.attrs[mode],'outside');
+assert.equal(pill.attrs[selection],undefined);
+assert.equal(summary.attrs[selection],undefined);
+assert.equal(left.attrs[selection],'');
+assert.equal(chooserBlur,2);
+paint(searchId);
+assert.equal(pill.attrs[mode],'field');
+assert.equal(left.attrs[selection],undefined);
+assert.equal(scanCount,beforePaint);
+paint(0);
+assert.equal(pill.attrs[mode],undefined);
+assert.equal(pill.attrs[selection],undefined);
+// When a provider option is logically selected, the chooser's stale native
+// focus must not also highlight; after selecting and closing menu it is valid
+// only while the chooser itself remains the logical target.
+details.open=true;snap=run(8,sid);
+const openOption=snap.items.find(x=>x.detailsOpen&&!x.summary).id;
+document.activeElement=summary;
+paint(openOption);
+assert.equal(pill.attrs[mode],'menu');
+assert.equal(summary.attrs[selection],undefined);
+assert.equal(chooserBlur,3);
+assert.equal(option1.attrs[selection],'');
+details.open=false;document.activeElement=summary;
+snap=run(6,openOption);paint(snap.target.id);
+assert.equal(pill.attrs[mode],'chooser');
+assert.equal(option1.attrs[selection],undefined);
+paint(searchId);
+assert.equal(pill.attrs[mode],'field');
+assert.equal(summary.attrs[selection],undefined);
+assert.equal(chooserBlur,4);
+paint(0);
+assert.equal(styles.length,1);
+
 console.log('snapshot and live target, no full OK scan, checked preference delayed, restore ack, details Back, resize and blur passed');

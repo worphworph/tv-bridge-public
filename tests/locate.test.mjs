@@ -7,23 +7,25 @@ import {TextEncoder} from 'node:util';
 import {validateSteps,supportedAction,describeExecution} from '../cloud/lib/actions.mjs';
 const source=readFileSync(new URL('../android/BridgeDocument.js',import.meta.url),'utf8');
 const url='https://example.com/';
-function fixture({offscreen=false,duplicate=false,obscured=false,replaceOnScroll=false,alreadyVisible=false,limited=false,sensitive=false,asyncResult=false,obscuredResult=false}={}){
+function fixture({offscreen=false,duplicate=false,obscured=false,replaceOnScroll=false,alreadyVisible=false,limited=false,sensitive=false,asyncResult=false,obscuredResult=false,summary=false,staticResult=false}={}){
  let listener,clicked=0,scrolls=0,clock=0;
  const sent=[],nodes=[];
  class Anchor {
   constructor(name,top=20){this.innerText=name;this.tagName='A';this.id='';this.href='https://example.com/action';this.top=top;this.isConnected=true;}
   getAttribute(k){return sensitive&&this===target&&k==='aria-label'?'password':null;}
   closest(){return null;}
-  matches(s){return s.includes('a[href]')||s.includes('button,a,');}
+  matches(s){if(this.tagName==='OUTPUT')return s.includes('output,');if(this.tagName==='SUMMARY')return s.includes('summary');return s.includes('a[href]')||s.includes('button,a,');}
   getBoundingClientRect(){return {width:100,height:20,left:10,right:110,top:this.top,bottom:this.top+20};}
   scrollIntoView(){scrolls++;this.top=20;if(replaceOnScroll){this.isConnected=false;nodes[0]=new Anchor(this.innerText);}}
   contains(el){return this===el;}
-  click(){clicked++;if(!asyncResult)nodes.push(new Anchor('Result ready',70));}
+  click(){clicked++;if(!asyncResult)showResult();}
  }
  const target=new Anchor('More information',offscreen?900:20);
+ if(summary)target.tagName='SUMMARY';
+ function showResult(){const item=new Anchor('Result ready',70);if(staticResult)item.tagName='OUTPUT';nodes.push(item);}
  nodes.push(target);
  if(duplicate)nodes.push(new Anchor('More information',900));
- if(alreadyVisible)nodes.push(new Anchor('Result ready',70));
+ if(alreadyVisible)showResult();
  const location={href:url,protocol:'https:'},window={addEventListener(){}};window.top=window;
  const document={body:{},title:'Example',readyState:'complete',visibilityState:'visible',
   createTreeWalker(){let i=-1;return {nextNode(){return ++i<nodes.length;},get currentNode(){return nodes[i];}};},
@@ -33,7 +35,7 @@ function fixture({offscreen=false,duplicate=false,obscured=false,replaceOnScroll
   HTMLAnchorElement:Anchor,HTMLTextAreaElement:class{},HTMLInputElement:class{},HTMLSelectElement:class{},
   crypto:webcrypto,TextEncoder,URL,communicatePort:{onMessage:{addListener(fn){listener=fn;}}},send(data){sent.push(JSON.parse(data));}};
  vm.runInNewContext(source,context);
- return {request(args={}){listener({tvBridgeRequest:{request_id:'test'+sent.length,action:'locate',expected_url:url,label:'More information',operation:'locate',...args}});return sent.at(-1).result;},stats:()=>({clicked,scrolls}),showResult(){nodes.push(new Anchor('Result ready',70));},navigate(){location.href='https://example.com/next';}};
+ return {request(args={}){listener({tvBridgeRequest:{request_id:'test'+sent.length,action:'locate',expected_url:url,label:'More information',operation:'locate',...args}});return sent.at(-1).result;},stats:()=>({clicked,scrolls}),showResult(){showResult();},navigate(){location.href='https://example.com/next';}};
 }
 test('locate scrolls to exact offscreen target and returns usable fresh snapshot',()=>{
  const f=fixture({offscreen:true}),r=f.request();assert.equal(r.located,true);assert.equal(r.scrolled,true);
@@ -107,4 +109,18 @@ test('explicit viewport scope ignores offscreen duplicates but never scrolls',()
  assert.equal(r.observed,true);assert.deepEqual(f.stats(),{clicked:1,scrolls:0});
  const off=fixture({offscreen:true});assert.equal(off.request({scope:'viewport',operation:'click'}).error,'element_not_found');assert.equal(off.stats().clicked,0);
  const stale=fixture();assert.equal(stale.request({expected_document_id:'wrong',operation:'click'}).error,'page_changed');assert.equal(stale.stats().clicked,0);
+});
+
+test('details summary has a usable name and visible output verifies an effect',()=>{
+ const f=fixture({summary:true,staticResult:true}),r=f.request({tag:'summary',operation:'click',verify_label:'Result ready'});
+ assert.equal(r.observed,true);assert.equal(r.observation,'new_visible_text');assert.equal(f.stats().clicked,1);
+ const existing=fixture({staticResult:true,alreadyVisible:true});
+ assert.equal(existing.request({operation:'click',verify_label:'Result ready'}).observed,false);
+});
+test('delayed status output is verified without replaying the click',()=>{
+ const f=fixture({staticResult:true,asyncResult:true}),r=f.request({operation:'click',verify_label:'Result ready',observe_ms:1200});
+ assert.equal(r.observed,false);assert.match(r.observation_id,/^[a-f0-9]{32}$/);
+ f.showResult();
+ const p=f.request({action:'probe_observation',observation_id:r.observation_id});
+ assert.equal(p.observed,true);assert.equal(p.status,'new_visible_text');assert.equal(f.stats().clicked,1);
 });

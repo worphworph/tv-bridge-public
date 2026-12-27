@@ -689,7 +689,7 @@
                                         observation.put("kind", "popup_blocked").put("count", tab.blockedPopups-beforeBlocked); break
                                     }
                                     if (acknowledged && document.optBoolean("observed")) {
-                                        observation.put("kind", "new_visible_control").put("verified", true); break
+                                        observation.put("kind", if (document.optString("observation")=="new_visible_text") "new_visible_text" else "new_visible_control").put("verified", true); break
                                     }
                                     if (token.isNotEmpty() && tab.isWebEngineCreated) {
                                         val probe = tab.webEngine.bridgeDocument(org.json.JSONObject()
@@ -697,7 +697,7 @@
                                             .put("observation_id", token))
                                         if (probe.optBoolean("observed") && controller.currentTab.value === tab &&
                                             tab.url == beforeUrl && !tab.loading && hasWindowFocus()) {
-                                            observation.put("kind", "new_visible_control").put("verified", true); break
+                                            observation.put("kind", if (probe.optString("status")=="new_visible_text") "new_visible_text" else "new_visible_control").put("verified", true); break
                                         }
                                     }
                                     kotlinx.coroutines.delay(150)

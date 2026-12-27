@@ -78,7 +78,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
     };
     const label=el=>clean(el.getAttribute("aria-label")||labelledBy(el)||el.getAttribute("title")||
         (el.labels&&Array.from(el.labels).slice(0,2).map(x=>x.textContent).join(" "))||
-        el.getAttribute("placeholder")||((el.matches("button,a,[role='button'],[role='link']")||customChoice(el))?el.innerText:"")||el.getAttribute("alt"),120);
+        el.getAttribute("placeholder")||((el.matches("button,a,summary,[role='button'],[role='link']")||customChoice(el))?el.innerText:"")||el.getAttribute("alt"),120);
     const canFill=el=>!sensitive(el)&&!el.disabled&&!el.readOnly&&!closestComposed(el,"[aria-disabled='true'],fieldset[disabled]")&&
         (el instanceof HTMLTextAreaElement||el instanceof HTMLInputElement&&["text","search","email","url","tel","number"].includes(el.type));
     const canClick=el=>!sensitive(el)&&!el.disabled&&el.getAttribute("aria-disabled")!=="true"&&
@@ -431,6 +431,24 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(found&&operation==="click"&&!canClick(found))throw Error("element_not_supported");
         return found;
     }
+    // Observation can be a newly visible control OR a newly visible exact status/output.
+    // Static text is never an actionable target; existing/ambiguous/hidden text is not proof.
+    function findObserved(name){
+        const control=findExact(name,null,"locate",true);
+        if(control)return {element:control,kind:"new_visible_control"};
+        const scan=openWalker(document.body),start=performance.now();
+        let found=null,count=0;
+        while(scan.nextNode()){
+            if(++count>8000||performance.now()-start>100)throw Error("search_limited");
+            const el=scan.currentNode;
+            if(!el.matches("output,[role='status'],[role='alert'],h1,h2,h3,h4,h5,h6,p")||
+                sensitive(el)||closestComposed(el,excluded)||!visible(el,true))continue;
+            if(clean(el.innerText,121).toLowerCase()!==name)continue;
+            if(found)throw Error("ambiguous_element");
+            found=el;
+        }
+        return found?{element:found,kind:"new_visible_text"}:null;
+    }
     function locate(req){
         if(!document.body||document.readyState==="loading"||document.visibilityState!=="visible")throw Error("document_not_ready");
         if(typeof req.label!=="string"||!clean(req.label,120)||req.label.length>120||
@@ -456,19 +474,20 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(hitState(el)!=="accessible")throw Error("element_obscured");
         const verifyName=req.verify_label===undefined?null:clean(req.verify_label,120).toLowerCase();
         let absent=false;
-        if(verifyName)try{absent=findExact(verifyName,null,"locate",true)===null;}catch{}
+        if(verifyName)try{absent=findObserved(verifyName)===null;}catch{}
         if(document.body!==body||location.href!==url||document.visibilityState!=="visible"||!visible(el,true)||!canClick(el)||label(el).toLowerCase()!==name||
             (originalHref!==null&&el.href!==originalHref))return {error:"element_changed",delivery:"not_dispatched"};
         if(hitState(el)!=="accessible")return {error:"element_obscured",delivery:"not_dispatched"};
         // Never retry a click. Synchronous observation is deliberately limited:
         // asynchronous DOM changes/navigation require a later independent read.
         el.click();
-        let observed=false;
+        let observed=false,kind="not_verified";
         if(absent&&document.body===body&&location.href===url)try{
-            const target=findExact(verifyName,null,"locate",true);
-            observed=!!target&&hitState(target)==="accessible";
+            const target=findObserved(verifyName);
+            observed=!!target&&hitState(target.element)==="accessible";
+            if(observed)kind=target.kind;
         }catch{}
-        const result={state:"input_requested",located:true,scrolled,observed,observation:observed?"new_visible_control":"not_verified"};
+        const result={state:"input_requested",located:true,scrolled,observed,observation:kind};
         // Only a label known absent before the click may be verified asynchronously.
         // The short-lived handle stays bound to this exact document and operation.
         if(req.observe_ms&&absent&&!observed&&document.body===body&&location.href===url){
@@ -483,10 +502,10 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(!p||p.id!==req.observation_id||p.body!==document.body||p.url!==location.href||Date.now()>p.until||
             document.visibilityState!=="visible")return {observed:false,status:"expired"};
         try{
-            const target=findExact(p.name,null,"locate",true);
-            if(target&&hitState(target)==="accessible"){
+            const target=findObserved(p.name);
+            if(target&&hitState(target.element)==="accessible"){
                 pendingObservation=null;
-                return {observed:true,status:"new_visible_control"};
+                return {observed:true,status:target.kind};
             }
         }catch{return {observed:false,status:"uncertain"};}
         return {observed:false,status:"pending"};

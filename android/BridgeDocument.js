@@ -249,7 +249,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         }
         return "";
     }
-    function documentLayout(root,elements,refs,target){
+    function documentLayout(root,elements,refs,target,regionRefs){
         const nodes=[],known=new Map(),controls=new Map(),start=performance.now();
         let limited=false,scanned=0;
         function region(el){
@@ -269,7 +269,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
                 const id=nodes.length+1;
                 const row={id,parent,kind,label:layoutName(item,kind),rect:layoutRect(geometry(item))};
                 if(/^h[1-6]$/.test(kind))row.level=Number(kind[1]);
-                nodes.push(row);known.set(item,id);parent=id;
+                nodes.push(row);known.set(item,id);regionRefs.set(id,{el:item,kind,label:row.label,rect:row.rect});parent=id;
             }
             return parent;
         }
@@ -280,6 +280,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             if(!el)continue;
             controls.set(el,row);
             row.rect=layoutRect(geometry(el));
+            refs.get(row.id).zoomRect=row.rect;
             const parent=region(el);
             if(parent!==null)row.region_id=parent;
             if(row.fill||row.select||row.check){
@@ -373,7 +374,8 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         const snapshot_id=makeId();
         snapshot={id:snapshot_id,url:location.href,body:document.body,until:Date.now()+60000,refs};
         const out={snapshot_id,document_id:documentId,url:location.href.slice(0,2048),url_truncated:location.href.length>2048,title:clean(document.title,200),text:parts.join("\n").slice(0,max),truncated,elements,element_scan:{scope:modal?'active_dialog':'viewport',scanned:Math.min(candidates,8000),offscreen,obscured,unknown_hit:unknownHit,limited:elementTruncated}};
-        out.layout=documentLayout(modal||document.body,elements,refs,target);
+        snapshot.regions=new Map();
+        out.layout=documentLayout(modal||document.body,elements,refs,target,snapshot.regions);
         if(stateOnly&&req.vault==="yes"&&!modal&&!modalAmbiguous)out.protected_fields=protectedFields();
         if(controlsOnly){delete out.text;delete out.truncated;}
         if(stateOnly){
@@ -434,7 +436,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         // Keep actionable handles first. Removing trailing structure never
         // leaves a dangling reference in a returned control.
         while(encoder.encode(JSON.stringify(out)).length>27000&&out.layout.nodes.length){
-            const removed=out.layout.nodes.pop().id;out.layout.limited=true;
+            const removed=out.layout.nodes.pop().id;out.layout.limited=true;snapshot.regions.delete(removed);
             for(const row of out.elements)if(row.region_id===removed)delete row.region_id;
         }
         // Options can be large in aggregate; drop trailing elements with their refs,
@@ -1050,7 +1052,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         return p;
     }
     function zoomFitKind(el){return el.matches("form,[role='form']")?"form":"main";}
-    function zoomFitRegion(root,viewport){
+    function zoomFitRegion(root,viewport,exact=false){
         if(!geometry(root))return null;
         // Native viewport scrolling cannot move fixed/sticky or independently
         // scrollable panels. Decline rather than falsely claim a full fit.
@@ -1062,6 +1064,11 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         }
         const sx=window.scrollX,sy=window.scrollY;
         if(!Number.isFinite(sx)||!Number.isFinite(sy))return null;
+        if(exact){
+            const r=geometry(root),l=r.left+sx,t=r.top+sy,b=r.bottom+sy,right=r.right+sx;
+            if(![l,t,right,b].every(Number.isFinite)||l< -2||t< -2||right>viewport.document_w+2||b>viewport.document_h+2)return null;
+            return [Math.max(0,l),Math.max(0,t),Math.min(viewport.document_w,right),Math.min(viewport.document_h,b)];
+        }
         let bounds=null,seen=0,start=performance.now();
         function include(r){
             if(!r||r.width<=0||r.height<=0||![r.left,r.top,r.right,r.bottom].every(Number.isFinite))return;
@@ -1101,6 +1108,37 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(!bounds||bounds.left< -2||bounds.top< -2||bounds.right>viewport.document_w+2||bounds.bottom>viewport.document_h+2)return null;
         return [Math.max(0,bounds.left),Math.max(0,bounds.top),Math.min(viewport.document_w,bounds.right),Math.min(viewport.document_h,bounds.bottom)];
     }
+    // An explicit selection references the actual returned DOM object in the
+    // live snapshot, never a caller-supplied selector, coordinate or label.
+    function zoomSelectionCurrent(p,compareRect=false){
+        const el=p.root;
+        if(!el?.isConnected||p.body!==document.body||p.url!==location.href||sensitive(el)||!geometry(el))return false;
+        if(p.kind==="region"&&(layoutKind(el)!==p.semanticKind||layoutName(el,p.semanticKind)!==p.label))return false;
+        if(p.kind==="element"&&(label(el)!==p.label||(p.href!==null&&el.href!==p.href)))return false;
+        if(compareRect){
+            const rect=layoutRect(geometry(el));
+            if(!p.originalRect||!rect||rect.some((v,i)=>Math.abs(v-p.originalRect[i])>2)||hitState(el)!=="accessible")return false;
+        }
+        return true;
+    }
+    function selectedZoomRegion(req,target,viewport,modal){
+        if(req.expected_document_id!==documentId)return {error:"page_changed"};
+        if(!snapshot||snapshot.id!==req.snapshot_id||snapshot.body!==document.body||snapshot.url!==location.href||
+            Date.now()>snapshot.until)return {error:"snapshot_expired"};
+        const field=target==="region"?"region_id":"element_id";
+        if(!Number.isInteger(req[field])||req[field]<1||req[field]>(target==="region"?48:24)||
+            req[target==="region"?"element_id":"region_id"]!==undefined)return {error:"invalid_zoom_target"};
+        const ref=(target==="region"?snapshot.regions:snapshot.refs)?.get(req[field]);
+        if(!ref)return {error:"element_not_found"};
+        const p={root:ref.el,kind:target,semanticKind:ref.kind,label:target==="region"?ref.label:ref.name,
+            href:target==="element"?ref.href:null,originalRect:target==="region"?ref.rect:ref.zoomRect,
+            body:snapshot.body,url:snapshot.url,token:makeId(),until:performance.now()+7000};
+        if(!zoomSelectionCurrent(p,true)||modal.length&&!modal[0].contains(p.root))return {error:"zoom_region_changed"};
+        const rect=zoomFitRegion(p.root,viewport,true);
+        if(!rect||rect[2]-rect[0]<48||rect[3]-rect[1]<32)return {error:"zoom_region_unavailable"};
+        zoomFitPlan=p;
+        return {document_id:documentId,zoom_token:p.token,region_kind:p.kind,rect,viewport};
+    }
     function zoomFitProbe(req){
         const viewport=zoomFitViewport();
         if(!viewport)return {error:"visual_viewport_unavailable"};
@@ -1112,14 +1150,18 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(modal.length>1)return {error:"zoom_region_ambiguous"};
         if(req.zoom_token!==undefined){
             const p=zoomFitPlan;
-            if(!p||p.token!==req.zoom_token||p.until<performance.now()||!p.root.isConnected||modal.length&&!modal[0].contains(p.root))return {error:"zoom_region_changed"};
-            const rect=zoomFitRegion(p.root,viewport);
+            if(!p||p.token!==req.zoom_token||p.until<performance.now()||!p.root.isConnected||
+                p.body!==document.body||p.url!==location.href||modal.length&&!modal[0].contains(p.root))return {error:"zoom_region_changed"};
+            const exact=p.kind==="region"||p.kind==="element";
+            if(exact&&!zoomSelectionCurrent(p))return {error:"zoom_region_changed"};
+            const rect=zoomFitRegion(p.root,viewport,exact);
             if(!rect)return {error:"zoom_region_changed"};
             return {document_id:documentId,zoom_token:p.token,region_kind:p.kind,rect,viewport};
         }
         zoomFitPlan=null;
         const target=req.zoom_target||"auto";
-        if(!["auto","form","main"].includes(target))return {error:"invalid_zoom_target"};
+        if(target==="region"||target==="element")return selectedZoomRegion(req,target,viewport,modal);
+        if(!["auto","form","main"].includes(target)||req.snapshot_id!==undefined||req.region_id!==undefined||req.element_id!==undefined)return {error:"invalid_zoom_target"};
         const active=document.activeElement;
         const candidates=[],start=performance.now();
         // Bound all candidate work. Do not choose from a truncated page.
@@ -1148,7 +1190,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         const chosen=focused[0]||unique[0];
         if(!chosen)return {error:"zoom_region_unavailable"};
         const token=makeId();
-        zoomFitPlan={root:chosen.root,token,kind:chosen.kind,until:performance.now()+7000};
+        zoomFitPlan={root:chosen.root,token,kind:chosen.kind,body:document.body,url:location.href,until:performance.now()+7000};
         return {document_id:documentId,zoom_token:token,region_kind:chosen.kind,rect:chosen.rect,viewport};
     }
 

@@ -71,7 +71,11 @@ for (const e of elements) {
  e.removeAttribute=k=>{if(e.attrs)delete e.attrs[k]};
 }
 let styles=[];
-document.styleSheets=[{cssRules:[{selectorText:'.tile:hover,.search:hover',style:{cssText:'background:red;'}}]}];
+document.styleSheets=[{cssRules:[
+ {selectorText:'a.tile',style:{cssText:'transition:outline-color .16s ease,transform .16s ease;',getPropertyValue(k){return k==='transition'?'outline-color .16s ease, transform .16s ease':'';}}},
+ {selectorText:'a.tile:not(.tvbridge-launching):hover',style:{cssText:'transform:translateY(-2px);',getPropertyValue(k){return k==='transform'?'translateY(-2px)':'';}}},
+ {selectorText:'.tile:hover,.search:hover',style:{cssText:'background:red;'}}
+]}];
 document.createElement=()=>({});
 document.head={appendChild(style){styles.push(style);}};
 snap=run(0,lid);
@@ -159,5 +163,25 @@ assert.equal(summary.attrs[selection],undefined);
 assert.equal(chooserBlur,4);
 paint(0);
 assert.equal(styles.length,1);
+// Re-enter after a genuine editable OK and IME dismissal: the known field's
+// native caret is blurred before the fresh geometry scan. The first LEFT
+// can then select the original chooser, not leave stale query focus.
+paint(searchId);
+run(5,searchId);
+paint(0);
+document.activeElement=search;
+const blurBeforeExit=blur;
+snap=run(11,0);
+assert.equal(blur,blurBeforeExit+1);
+assert.equal(snap.target.id,searchId);
+assert.equal(snap.items.find(x=>x.summary).id,sid);
+paint(sid);
+assert.equal(pill.attrs[mode],'chooser');
+assert.equal(summary.attrs[selection],'');
+assert.equal(pill.attrs[selection],undefined);
+assert.match(styles[0].textContent,/#search\{transition:outline-color \.16s ease,box-shadow \.16s ease,transform \.16s ease\}/);
+assert.match(styles[0].textContent,/#search\[data-tvbridge-home-search-mode="field"\]\{transform:translateY\(-2px\)\}/);
+assert.match(styles[0].textContent,/@media\(prefers-reduced-motion:reduce\)\{#search\{transition:none\}\}/);
+paint(0);
 
 console.log('snapshot and live target, no full OK scan, checked preference delayed, restore ack, details Back, resize and blur passed');

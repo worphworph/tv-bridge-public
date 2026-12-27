@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+import {TextEncoder} from 'node:util';
 import {webcrypto} from 'node:crypto';
 const script=readFileSync(new URL('../android/BridgeDocument.js',import.meta.url),'utf8');
 // Recreate measured Shield form geometry at 125%: the form and heading
@@ -12,7 +13,7 @@ function setup(){
  function rect(l,t,w,h){return {left:l,top:t,right:l+w,bottom:t+h,width:w,height:h};}
  function element(tag,box){
   return {tagName:tag.toUpperCase(),isConnected:true,parentElement:null,clientWidth:box.width,clientHeight:box.height,
-   scrollWidth:box.width,scrollHeight:box.height,box,nodeTexts:[],children:[],getAttribute(){return null;},
+   scrollWidth:box.width,scrollHeight:box.height,box,nodeTexts:[],children:[],attrs:{},getAttribute(k){return this.attrs[k]??null;},
    matches(sel){return sel.split(',').some(s=>s===tag||s.startsWith(tag+'[')&&tag==='input');},
    closest(){return null;},getBoundingClientRect(){return this.box;},
    contains(x){return this===x||this.children.some(c=>c.contains(x));},querySelectorAll(){return this.children;}};
@@ -29,18 +30,23 @@ function setup(){
  body.parentElement=docel;heading.parentElement=body;form.parentElement=body;
  form.previousElementSibling=heading;form.children=[input,input2,check,button];
  for(const el of [...form.children,label,label2])el.parentElement=form;
+ const leftTable=element('table',rect(40,330,310,180)),rightTable=element('table',rect(550,120,330,180));
+ leftTable.attrs['aria-label']=rightTable.attrs['aria-label']='Results';
+ body.children=[heading,form,leftTable,rightTable];leftTable.parentElement=rightTable.parentElement=body;
+ function descendants(root){return root.children.flatMap(el=>[el,...descendants(el)]);}
  let entries=[form],modals=[];
- const document={body,documentElement:docel,activeElement:body,querySelectorAll(sel){return sel.startsWith("dialog[open]")?modals:entries;},
-  createTreeWalker(root){let i=-1;return {nextNode(){return ++i<root.nodeTexts.length;},get currentNode(){return root.nodeTexts[i];}};},
+ const document={body,documentElement:docel,activeElement:body,readyState:'complete',visibilityState:'visible',title:'Fixture',querySelectorAll(sel){return sel.startsWith("dialog[open]")?modals:sel.startsWith("form,")?entries:[];},
+  elementFromPoint(x,y){return [...descendants(body)].reverse().find(el=>el.box.left<=x&&el.box.right>=x&&el.box.top<=y&&el.box.bottom>=y)||body;},
+  createTreeWalker(root,kind){let i=-1;const nodes=kind===4?root.nodeTexts:descendants(root);return {nextNode(){return ++i<nodes.length;},get currentNode(){return nodes[i];}};},
   createRange(){let node;return {selectNodeContents(n){node=n;},getClientRects(){return [node.box];}};}};
  const location={href:'https://example.test/form',protocol:'https:'};
  const window={visualViewport:viewport,scrollX:0,scrollY:0,addEventListener(name,fn){events[name]=fn;}};window.top=window;
- vm.runInNewContext(script,{window,location,document,NodeFilter:{SHOW_TEXT:4},performance:{now:()=>clock},
+ vm.runInNewContext(script,{window,location,document,NodeFilter:{SHOW_TEXT:4,SHOW_ELEMENT:1},innerWidth:960,innerHeight:540,HTMLAnchorElement:class{},HTMLTextAreaElement:class{},HTMLInputElement:class{},HTMLSelectElement:class{},TextEncoder,performance:{now:()=>clock},
   getComputedStyle(el){return {display:'block',visibility:'visible',opacity:'1',position:el.position||'static',overflowX:'visible',overflowY:'visible'};},
   crypto:webcrypto,communicatePort:{onMessage:{addListener(fn){handler=fn;}}},send(data){sent.push(JSON.parse(data));}});
  let n=0;
  function call(args={}){const request_id=String(++n);handler({tvBridgeRequest:{action:'zoom_fit_probe',expected_url:location.href,request_id,...args}});return sent.find(x=>x.tvBridgeReply===request_id).result;}
- return {call,viewport,input,form,document,heading,events,openModal(){modals=[element("dialog",rect(450,30,300,180))];},duplicate(){entries=[form,element('form',rect(10,20,800,250))];entries[1].children=[input,button];},expire(){clock=7100;}};
+ return {call,viewport,input,form,rightTable,document,heading,events,openModal(){modals=[element("dialog",rect(450,30,300,180))];},duplicate(){entries=[form,element('form',rect(10,20,800,250))];entries[1].children=[input,button];},expire(){clock=7100;}};
 }
 test('smart fit unions actual text ranges, controls, checkbox and button, not the 904px blank form/heading',()=>{
  const f=setup(),r=f.call({zoom_target:'form'});
@@ -63,4 +69,34 @@ test('no viewport, fixed form and expired identity are rejected without changing
  const d=setup(),r2=d.call();d.events.pagehide();assert.equal(d.call({zoom_token:r2.zoom_token}).error,'zoom_region_changed');
  const e=setup();e.duplicate();assert.equal(e.call().error,'zoom_region_ambiguous');
  const f=setup(),r3=f.call();f.openModal();assert.equal(f.call({zoom_token:r3.zoom_token}).error,'zoom_region_changed');
+});
+
+test('exact live region identity distinguishes two same-labelled tables by returned visual layout',()=>{
+ const f=setup(),state=f.call({action:'state'});
+ const tables=state.layout.nodes.filter(n=>n.kind==='table');
+ assert.equal(tables.length,2);
+ assert.equal(tables[0].label,tables[1].label);
+ const right=tables.reduce((a,b)=>a.rect[0]>b.rect[0]?a:b);
+ const args={zoom_target:'region',snapshot_id:state.snapshot_id,region_id:right.id,expected_document_id:state.document_id};
+ assert.equal(f.call({...args,snapshot_id:'0'.repeat(32)}).error,'snapshot_expired');
+ assert.equal(f.call({...args,region_id:48}).error,'element_not_found');
+ const r=f.call(args);
+ assert.equal(r.region_kind,'region');
+ assert.deepEqual(r.rect,[550,120,880,300]);
+ f.rightTable.box.left=540;
+ assert.equal(f.call(args).error,'zoom_region_changed');
+ f.rightTable.box.left=550;
+ const current=f.call(args);
+ f.rightTable.isConnected=false;
+ assert.equal(f.call({zoom_token:current.zoom_token,expected_document_id:current.document_id}).error,'zoom_region_changed');
+});
+
+test('exact actionable element uses its original guarded identity and a newer snapshot invalidates old IDs',()=>{
+ const f=setup(),state=f.call({action:'state'});
+ const e=state.elements.find(e=>e.tag==='button');
+ assert.ok(e);
+ const args={zoom_target:'element',snapshot_id:state.snapshot_id,element_id:e.id,expected_document_id:state.document_id};
+ assert.equal(f.call(args).region_kind,'element');
+ f.call({action:'state'});
+ assert.equal(f.call(args).error,'snapshot_expired');
 });

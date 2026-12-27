@@ -142,3 +142,39 @@ unchanged; its generated-page visual zoom observation now falls back to the
 actual viewport ratio because the isolated page has no TVBroZoom bridge.
 The protocol 20 capability is negotiated only by devices with the new
 `smart_zoom` flag. Android/Shield verification remains pending.
+
+Protocol 21 adds an exact semantic zoom selection without arbitrary CSS selectors,
+coordinates or clicks. To interpret a described region (for example, the table
+on the right), first read `page.state`. Compare the returned layout node
+`kind`, `label`, `rect` and parent hierarchy; only select a unique match.
+Send standalone `page.zoom_fit` with `target:"region"`, the same
+`document_handle` and `snapshot_id`, and the selected layout node's `id`
+as `region_id`. For a returned actionable DOM element use `target:"element"`
+and `element_id` instead. If more than one node could match, ask for clarification.
+A replaced, moved, hidden, obscured, disconnected or expired selection is rejected.
+Do not substitute another element or replay an uncertain zoom. As in protocol 20,
+this is Chromium-only, and only verified full visibility is a completed effect.
+Clients pinned to protocol 20 retain auto/form/main.
+
+### Protocol 21: grouped native browser context and address navigation
+
+Protocol 21 negotiation requires both `semantic_zoom:true` and
+`native_ui_workflow:true` in addition to the protocol 20 flags. Protocol 20
+retains its previous UI modes and edit-only address operations.
+
+- `native.ui {mode:"context",open_main:true|false}`: observe the native browser
+  interface and redacted address in one settled receipt. Opening is explicit.
+  If settling cannot be confirmed, the receipt is `context_requested`, not a
+  verified snapshot.
+- `native.ui {mode:"address",operation:"go",expected_address:"..."}`: commits the
+  exact expected address using native Go.
+- `native.ui {mode:"address_workflow",operation:"set"|"replace",expected_address:"...",text:"..."}`:
+  edit and commit Go in one native action. Replace additionally requires start
+  and end offsets; the existing 2048-character limits apply. Use a fresh
+  non-redacted address observation as the expected address.
+
+Navigation receipts contain only character count, interface state and observation
+flags, not the destination URL. A completed effect requires verified navigation,
+matching target and preserved interface. Pending navigation, redirects, changed
+browser/tab or unconfirmed interface are reported without asserting success.
+Never automatically replay any requested or uncertain operation.

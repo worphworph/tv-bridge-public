@@ -416,9 +416,24 @@
         if(!standalone||android.os.SystemClock.elapsedRealtime()>=deadline)return reject("claim_deadline")
         if(BridgeConfig.read(this@MainActivity)?.browserAiControl!=true)return reject("browser_ai_control_disabled")
         val args=step.optJSONObject("args")?:return reject("invalid_args")
-        if(args.keys().asSequence().any { it !in setOf("expected_url","target") }||!args.has("expected_url"))return reject("invalid_args")
-        val expected=args.optString("expected_url")
+        val target=args.optString("target","auto")
+        val exact=target in setOf("region","element")
         val tab=controller.currentTab.value?:return reject("no_active_tab")
+        val selected=if(exact){
+            val field=if(target=="region")"region_id" else "element_id"
+            if(args.keys().asSequence().toSet()!=setOf("target","document_handle","snapshot_id",field)||
+                !args.optString("snapshot_id").matches(Regex("[a-f0-9]{32}")))return reject("invalid_args")
+            val rawId=args.opt(field)
+            if(rawId !is Int||rawId !in 1..(if(target=="region")48 else 24))return reject("invalid_args")
+            val bound=bridgeDocumentTarget
+            if(bound==null||bound.handle!=args.optString("document_handle")||bound.tab!==tab||bound.url!=tab.url||
+                android.os.SystemClock.elapsedRealtime()>=bound.until)return reject("page_changed")
+            org.json.JSONObject().put("expected_document_id",bound.documentId).put("snapshot_id",args.optString("snapshot_id")).put(field,rawId)
+        }else{
+            if(target !in setOf("auto","form","main")||args.keys().asSequence().any { it !in setOf("expected_url","target") }||!args.has("expected_url"))return reject("invalid_args")
+            null
+        }
+        val expected=if(exact)tab.url else args.optString("expected_url")
         if(expected!=tab.url&&expected!=BridgeGeneratedPage.publicUrl(tab.url))return reject("page_changed")
         if(BridgeGeneratedPage.isPage(tab.url)&&!com.phlox.tvwebbrowser.BridgeGeneratedPreview.isUrl(tab.url))return reject("generated_page_isolated")
         if(!tab.isWebEngineCreated)return reject("document_unavailable")
@@ -430,7 +445,7 @@
             BridgeRuntime.readerAllowed(this@MainActivity)&&android.os.SystemClock.elapsedRealtime()<deadline&&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
         if(!valid())return reject("document_unavailable")
-        return receipt(engine.bridgeZoomFit(expected,args.optString("target","auto"),::valid))
+        return receipt(engine.bridgeZoomFit(expected,target,selected,::valid))
     }
 
     private suspend fun executeBrowserAiControl(step: org.json.JSONObject, standalone: Boolean,
@@ -458,6 +473,10 @@
         }
         if(denial!=null)return reject(denial)
         if(args.optString("mode")=="site_apply") return receipt(executeBrowserAiSiteGroup(args))
+        if(uiMode=="context"||uiMode=="address_workflow"||uiMode=="address"&&args.optString("operation")=="go")
+            return try { receipt(shell.bridgeAiNativeScenario(args,deadline)) }
+            catch (cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
+            catch (_: Exception){reject("interface_operation_unconfirmed")}
         if(uiMode=="address")return try { receipt(shell.bridgeAiAddress(args)) } catch (_: Exception) { reject("address_operation_unconfirmed") }
         if (args.optString("target") in setOf("site","site_data")) {
             val tab=controller.currentTab.value ?: return reject("no_active_tab")

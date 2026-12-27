@@ -81,6 +81,41 @@ class BridgeExternalDownloadsTest {
         assertTrue(BridgeExternalDownloads.external(external))
         assertFalse(BridgeExternalDownloads.external(active))
     }
+    @Test fun verifiedSnapshotKeepsOnlyExistingFilesAndActiveTransfers() {
+        val old = DownloadItem(3,10,"deleted.apk","content://media/external/downloads/3","sent:ChatGPT",100L,100L,Download.Status.DONE)
+        val live = old.copy(id=4,filepath="content://media/external/downloads/4",filename="new.apk")
+        val active = live.copy(id=6,filepath="partial",status=Download.Status.IN_PROGRESS)
+        val cancelled = live.copy(id=7,filepath="cancelled",status=Download.Status.CANCELLED)
+        val local = live.copy(id=-5,filepath="/sdcard/Download/external.apk",filename="external.apk")
+        val history = listOf(old,live,active,cancelled)
+        val snapshot = DownloadFolderPresentation(listOf(local),setOf(live.id to live.filepath))
+        val visible=BridgeExternalDownloads.verifiedRows(history,snapshot)
+        assertEquals(setOf(4L,6L,-5L),visible.map { it.id }.toSet())
+        assertEquals(4,history.size) // No deletion or mutation of the historical DB records.
+        assertEquals(6L,visible.first().id)
+        assertFalse(BridgeExternalDownloads.verifiedRows(listOf(live.copy(filepath="changed")),snapshot).any { it.id==live.id })
+    }
+
+    @Test fun proactivePublicationKeepsFileAndVerifiedIdentitiesTogether() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        var available=setOf(2L to "/sdcard/Download/a.apk")
+        var signal:(()->Unit)?=null
+        val controller=ForegroundFolderSnapshot(this,io,reader={ changed ->
+            signal=changed
+            FolderRead(emptyList(),availableHistory=available)
+        },debounceMs=20)
+        controller.resume()
+        runCurrent()
+        assertEquals(available,controller.presentation.value?.availableHistory)
+        available=emptySet()
+        signal!!.invoke() // FILE DELETE event (not opening Downloads).
+        advanceTimeBy(20)
+        runCurrent()
+        assertTrue(controller.presentation.value?.availableHistory?.isEmpty()==true)
+        controller.pause()
+        assertNull(controller.presentation.value)
+    }
+
     @Test fun mergedHistoryCoalescesSharedDateHeaders() {
         val today = startOfDay(System.currentTimeMillis())
         val yesterday = startOfDay(today - 1)

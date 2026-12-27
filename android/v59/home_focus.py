@@ -563,8 +563,9 @@ def shell(s):
                     requestHomeLogicalFocus(session,8)
                     return@homeLogicalFocus
                 }
-                val retry = action == 0 && homeImeRestoreOwner === session && homeLogicalOwner(session) && homeImeRestoreAttempt < 2
-                val retryReady=action==0&&homeLogicalOwner(session)&&homeReadyRetryOwner!=session
+                val restoreProbe = action == 0 || action == 11
+                val retry = restoreProbe && homeImeRestoreOwner === session && homeLogicalOwner(session) && homeImeRestoreAttempt < 2
+                val retryReady=restoreProbe&&homeLogicalOwner(session)&&homeReadyRetryOwner!=session
                 clearHomeLogicalFocus(preserveOk=retryReady)
                 if(retryReady)scheduleHomeReadyRetry(session)
                 if (retry) {
@@ -648,7 +649,9 @@ def shell(s):
                 homeLogicalDetailsBackPending=false
                 if(target.detailsOpen){requestHomeLogicalFocus(session,7);return@homeLogicalFocus}
             }
-            val recovered=action==0&&homeImeRestoreOwner===session
+            // A keyboard resize can replace the initial restore probe. The exact
+            // owner, not its request number, decides who consumes the queued arrow.
+            val recovered=homeImeRestoreOwner===session
             val queued=if(recovered)homeImeQueuedDirection else homeGeometryQueued?:homeInitialQueuedDirection
             homeGeometryQueued=null
             homeInitialQueuedDirection=null
@@ -797,7 +800,7 @@ def shell(s):
             homeGeometryTargetId=homeChromeReturnTarget
         homeChromeReturnOwner=null;homeChromeReturnTarget=0
         if (restoring != null) homeImeRestoreAttempt++
-        requestHomeLogicalFocus(session,0)
+        requestHomeLogicalFocus(session,if(restoring!=null)11 else 0)
 ''')
     s=once(s,'        bridgeHomeCursorGate.rearmActiveHome()\n        hideMenuOverlay()','''        clearHomeLogicalFocus()
         bridgeHomeCursorGate.rearmActiveHome()
@@ -834,7 +837,12 @@ def shell(s):
                     homeLogicalVisible=false
                     homeLogicalPending=false
                     homeLogicalRequestGeneration++
-                    if(homeLogicalEligible(session))requestHomeLogicalFocus(session,8)
+                    // IME layout races must never turn the restoration into a
+                    // generic refresh that loses the first queued D-pad arrow.
+                    if(homeImeRestoreOwner===session){
+                        homeGeometryTargetId=0
+                        bridgeHomeCursorGate.rearmActiveHome()
+                    }else if(homeLogicalEligible(session))requestHomeLogicalFocus(session,8)
                     else bridgeHomeCursorGate.rearmActiveHome()
                 }
             }

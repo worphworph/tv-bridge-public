@@ -1,5 +1,14 @@
 (function(action,chosen) {
  try {
+  // Explicit native IME exit: release the exact authored search input's caret
+  // before measuring the restored page. Never blur arbitrary page controls.
+  if(action===11){
+   var editedForm=document.getElementById&&document.getElementById('search');
+   var editedQuery=editedForm&&editedForm.tagName==='FORM'&&editedForm.querySelector('#query');
+   var editedChooser=editedForm&&editedQuery&&editedQuery.tagName==='INPUT'&&editedForm.querySelector('summary.engine-compact');
+   if(editedChooser&&editedForm.contains(editedQuery)&&editedForm.contains(editedChooser)&&
+      document.activeElement===editedQuery&&typeof editedQuery.blur==='function')editedQuery.blur();
+  }
   var vv=window.visualViewport;if(vv&&Math.abs(vv.scale-1)>0.02)return null;
   var w=vv?vv.width:window.innerWidth,h=vv?vv.height:window.innerHeight,ox=vv?vv.offsetLeft:0,oy=vv?vv.offsetTop:0;
   if(!(w>0&&h>0))return null;
@@ -34,11 +43,31 @@
     pill.setAttribute('data-tvbridge-home-search-mode',mode);s.searchPill=pill;
    }
    if(!s.paintStyle){
-    var rules=[],count=0;
+    var rules=[],count=0,tileTransform='',tileTransition='';
+    // Only copy the authored tile's motion, not its layout, colours or border.
+    // Keep comma-separated CSS timing functions intact.
+    function transitionParts(value){
+     var parts=[],start=0,depth=0;
+     for(var k=0;k<value.length;k++){
+      if(value[k]==='(')depth++;else if(value[k]===')')depth--;
+      else if(value[k]===','&&depth===0){parts.push(value.slice(start,k).trim());start=k+1;}
+     }
+     parts.push(value.slice(start).trim());return parts;
+    }
     function collect(list,wrappers){
      if(!list||wrappers.length>4)return;
      for(var j=0;j<list.length&&count<256;j++){
       var rule=list[j];count++;
+      if(!wrappers.length&&rule.selectorText&&rule.style&&typeof rule.style.getPropertyValue==='function'&&
+         rule.selectorText.split(',').some(function(sel){return /^(?:a)?\.tile(?:$|[:.\[])/.test(sel.trim());})){
+       if(rule.selectorText.indexOf(':hover')>=0){
+        var motion=rule.style.getPropertyValue('transform').trim();
+        if(motion&&motion.length<=160&&!/[;{}]/.test(motion))tileTransform=motion;
+       }else{
+        var transition=transitionParts(rule.style.getPropertyValue('transition')).find(function(x){return /^transform\s/.test(x);});
+        if(transition&&transition.length<=160&&!/[;{}]/.test(transition))tileTransition=transition;
+       }
+      }
       if(rule.selectorText&&rule.selectorText.indexOf(':hover')>=0&&rule.style){
        var css=rule.selectorText.replace(/:hover\b/g,'[data-tvbridge-home-selected]')+'{'+rule.style.cssText+'}';
        for(var k=wrappers.length-1;k>=0;k--)css=wrappers[k]+'{'+css+'}';
@@ -63,7 +92,11 @@
      '#search[data-tvbridge-home-search-mode="chooser"] .engine-compact[data-tvbridge-home-selected]{outline-color:var(--tvbridge-focus,currentColor)!important}',
      '#search[data-tvbridge-home-search-mode] #query{outline:none!important;box-shadow:none!important}'
     ].join('\n');
-    style.textContent=(rules.join('\n')||':where([data-tvbridge-home-selected]){outline:2px solid currentColor;outline-offset:-2px}')+'\n'+fallback+'\n'+pillRules;
+    var motionRules=tileTransform&&tileTransition?
+     '\n#search{transition:outline-color .16s ease,box-shadow .16s ease,'+tileTransition+'}'+
+     '\n#search[data-tvbridge-home-search-mode="field"]{transform:'+tileTransform+'}'+
+     '\n@media(prefers-reduced-motion:reduce){#search{transition:none}}':'';
+    style.textContent=(rules.join('\n')||':where([data-tvbridge-home-selected]){outline:2px solid currentColor;outline-offset:-2px}')+'\n'+fallback+'\n'+pillRules+motionRules;
     (document.head||document.documentElement).appendChild(style);s.paintStyle=style;
    }
    visual.setAttribute('data-tvbridge-home-selected','');s.painted=visual;
@@ -141,7 +174,7 @@
   if(owner&&owner.open&&(!selected||!selected.detailsOpen)){
    selected=hits.find(function(m){var e=nodes.get(m.id);return m.summary&&e.parentElement===owner;})||null;
   }
-  if((action===0&&chosen===0)||!selected){
+  if(((action===0&&chosen===0)||action===11)||!selected){
    if(searches.length!==1)return null;selected=searches[0];
   }
   s.nodes=nodes;s.selected=nodes.get(selected.id);

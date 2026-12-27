@@ -32,6 +32,17 @@ class CursorLifecycleTests(unittest.TestCase):
         self.assertIn("var visual=node===query&&pill?pill:node;",js)
         self.assertIn("visual.setAttribute('data-tvbridge-home-selected','');s.painted=visual;",js)
 
+    def test_ime_restore_keeps_queued_direction_over_layout_reprobe(self):
+        source=(Path(__file__).resolve().parents[1]/'android/v59/home_focus.py').read_text()
+        self.assertIn('requestHomeLogicalFocus(session,if(restoring!=null)11 else 0)',source)
+        self.assertIn('val recovered=homeImeRestoreOwner===session',source)
+        self.assertIn('val queued=if(recovered)homeImeQueuedDirection',source)
+        self.assertIn('if(homeImeRestoreOwner===session){\n                        homeGeometryTargetId=0\n                        bridgeHomeCursorGate.rearmActiveHome()',source)
+        self.assertIn('val restoreProbe = action == 0 || action == 11',source)
+        js=(Path(__file__).resolve().parents[1]/'android/v59/home_focus.js').read_text()
+        self.assertIn('document.activeElement===editedQuery',js)
+        self.assertIn('editedQuery.blur()',js)
+
     def test_cover_resets_only_entering_hidden_and_preserves_motion(self):
         src='''    fun cancelActiveGestures() {
         cursorDirection.set(0f, 0f)

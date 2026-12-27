@@ -81,6 +81,17 @@ class BridgeExternalDownloadsTest {
         assertTrue(BridgeExternalDownloads.external(external))
         assertFalse(BridgeExternalDownloads.external(active))
     }
+    @Test fun missingFlagIsExactAndDoesNotDeleteHistoryOrExternalFiles() {
+        val old = DownloadItem(3,10,"deleted.apk","content://media/external/downloads/3","sent:ChatGPT",100L,100L,Download.Status.DONE)
+        val live = old.copy(id=4,filepath="content://media/external/downloads/4",filename="new.apk")
+        val local = live.copy(id=-5,filepath="/sdcard/Download/external.apk",filename="external.apk")
+        val merged = BridgeExternalDownloads.merge(listOf(old,live),listOf(local),setOf(old.id to old.filepath,local.id to local.filepath))
+        assertEquals(setOf(3L,4L,-5L),merged.map { it.id }.toSet())
+        assertTrue(merged.first { it.id == old.id }.bridgeFileMissing)
+        assertFalse(merged.first { it.id == live.id }.bridgeFileMissing)
+        assertFalse(merged.first { it.id == local.id }.bridgeFileMissing)
+        assertFalse(BridgeExternalDownloads.merge(listOf(old.copy(filepath="changed")),emptyList(),setOf(old.id to old.filepath)).single().bridgeFileMissing)
+    }
     @Test fun mergedHistoryCoalescesSharedDateHeaders() {
         val today = startOfDay(System.currentTimeMillis())
         val yesterday = startOfDay(today - 1)

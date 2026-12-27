@@ -49,7 +49,8 @@ import java.util.UUID
 
 /** A read-only metadata snapshot and the foreground observer cursor that backs it. */
 internal class FolderRead(val rows: List<DownloadItem>, val hasFolder: Boolean = true,
-                          val physicalIds: Set<Long> = rows.mapTo(HashSet()) { it.id }, val sourceScope: String = "legacy", private val dispose: () -> Unit = {}) {
+                          val physicalIds: Set<Long> = rows.mapTo(HashSet()) { it.id }, val sourceScope: String = "legacy",
+                          val missingHistory: Set<Pair<Long,String>> = emptySet(), private val dispose: () -> Unit = {}) {
     fun close() = dispose()
 }
 
@@ -312,6 +313,7 @@ internal class BridgeExternalDownloads(
         arrivalStore.save(arrivals.state())
         unread.value = !panelVisible && arrivals.unread
     }
+    val missingHistory = MutableStateFlow<Set<Pair<Long,String>>?>(null)
     private val snapshot = ForegroundFolderSnapshot(activity.lifecycleScope, Dispatchers.IO, ::readForeground,
         onError = { if (foreground && panelVisible) message("Could not read Downloads.") },
         onSnapshot = { read ->
@@ -322,6 +324,7 @@ internal class BridgeExternalDownloads(
                     arrivalScope = read.sourceScope
                     scopePrefs.edit().putString("scope",read.sourceScope).apply()
                 }
+                missingHistory.value = read.missingHistory
                 arrivals.folder(read.rows, read.hasFolder, read.physicalIds)
                 updateUnread()
             }
@@ -367,7 +370,7 @@ internal class BridgeExternalDownloads(
                         val current = historyIdentity(value)
                         if (current != prior) {
                             prior = current
-                            if (!pickerPending && (hasRootAccess() || grant() != null)) snapshot.invalidate()
+                            if (!pickerPending) snapshot.invalidate()
                         }
                     }
                 }
@@ -399,7 +402,11 @@ internal class BridgeExternalDownloads(
 
     // Merely opening/closing Downloads does not query or dispose the foreground cursor.
     fun shown(value: Boolean) {
-        if (value && !panelVisible) arrivals.opened()
+        if (value && !panelVisible) {
+            arrivals.opened()
+            // Revalidate on entry too, including missed filesystem notifications.
+            if (foreground && !pickerPending) snapshot.invalidate()
+        }
         if (!value) arrivals.closed()
         panelVisible = value
         updateUnread()
@@ -470,6 +477,28 @@ internal class BridgeExternalDownloads(
     }
 
     private suspend fun readForeground(changed: () -> Unit): FolderRead {
+        val folder = try { readFolder(changed) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { FolderRead(emptyList(),hasFolder=false) }
+        try {
+            // Database rows are history, not proof that a file still exists.
+            // Check exact completed records on this existing IO snapshot, never
+            // on the UI thread, and never remove records or read file contents.
+            val missing = HashSet<Pair<Long,String>>()
+            for (item in history.value) {
+                coroutineContext.ensureActive()
+                if (item.status == Download.Status.DONE && item.id >= 0 &&
+                    !com.phlox.tvwebbrowser.utils.DownloadFiles.exists(activity,item.filepath))
+                    missing.add(item.id to item.filepath)
+            }
+            return FolderRead(folder.rows,folder.hasFolder,folder.physicalIds,folder.sourceScope,missing) { folder.close() }
+        } catch (e: Exception) {
+            folder.close()
+            throw e
+        }
+    }
+
+    private suspend fun readFolder(changed: () -> Unit): FolderRead {
         if (hasRootAccess()) return readRoot(changed)
         // Existing V69 grants keep the former folder visible until the root permission is granted.
         val tree = grant() ?: return FolderRead(emptyList(), hasFolder = false)
@@ -587,7 +616,8 @@ internal class BridgeExternalDownloads(
         if (Build.VERSION.SDK_INT < 29 || other.authority != MediaStore.AUTHORITY) return false
         return runCatching {
             activity.contentResolver.query(other, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME),
-                null, null, null)?.use { it.moveToFirst() && it.getString(0)?.trimEnd('/') == relative.trimEnd('/') && it.getString(1) == name } == true
+                null, null, null)?.use { it.moveToFirst() && it.getString(0)?.trimEnd('/') == relative.trimEnd('/') && it.getString(1) == name } == true &&
+                com.phlox.tvwebbrowser.utils.DownloadFiles.exists(activity,item.filepath)
         }.getOrDefault(false)
     }
 
@@ -621,13 +651,19 @@ internal class BridgeExternalDownloads(
             return file.name == item.filename && listOf(BridgeDownloadLocation.rootRelative, BridgeDownloadLocation.legacyRelative)
                 .any { BridgeDownloadLocation.directFile(root,it,file) }
         }
-        fun mergedRows(history: Flow<List<DownloadItem>>, external: Flow<List<DownloadItem>?>): Flow<List<DownloadItem>> =
-            combineTransform(history, external) { current, snapshot ->
-                if (snapshot != null) emit(merge(current, snapshot))
+        fun mergedRows(history: Flow<List<DownloadItem>>, external: Flow<List<DownloadItem>?>,
+                       missing: Flow<Set<Pair<Long,String>>?> = kotlinx.coroutines.flow.flowOf(emptySet())): Flow<List<DownloadItem>> =
+            combineTransform(history, external, missing) { current, snapshot, absent ->
+                if (snapshot != null && absent != null) emit(merge(current, snapshot, absent))
             }
 
-        fun merge(history: List<DownloadItem>, external: List<DownloadItem>): List<DownloadItem> {
-            val merged = history + external.filterNot { row -> history.any { it.filepath == row.filepath } }
+        fun merge(history: List<DownloadItem>, external: List<DownloadItem>,
+                  missing: Set<Pair<Long,String>> = emptySet()): List<DownloadItem> {
+            val records = history.map { row ->
+                if (row.status == Download.Status.DONE && (row.id to row.filepath) in missing)
+                    row.copy(bridgeFileMissing=true) else row
+            }
+            val merged = records + external.filterNot { row -> history.any { it.filepath == row.filepath } }
                 .distinctBy { it.filepath }
             // The navigator preserves this order before taking the first five rows.
             // Keep existing active download order, then interleave finished local

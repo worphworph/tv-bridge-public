@@ -24,9 +24,13 @@ either location. Explicit imports inspect only completed app-owned entries in th
 two locations; export remains restricted to an explicitly selected completed
 download record.
 
-The local Downloads panel continues to show browser-owned records and any existing
-legacy folder grant. Wider external file visibility requires a separate user-approved
-Android storage access choice.
+On Android 11 and later, Android's folder picker cannot grant the Downloads root.
+The Downloads panel requests **All files access** only through Android's settings.
+After the user enables it, the local panel lists completed direct children of
+Download and the exact former TV Bridge folder without scanning other folders.
+It skips hidden/partial files and directories and merges exact existing history
+records. Declining keeps browser-owned history and any existing legacy SAF grant.
+No new background service or periodic polling is added.
 
 Direct TV Bridge file receives also publish the existing local transfer progress
 contract to Luncher Shield (explicit package-targeted broadcast, actual received

@@ -23,7 +23,8 @@ class BridgeExternalDownloadsTest {
     @Test fun acceptsOnlyExactReadFolder() {
         val provider = "com.android.externalstorage.documents"
         assertTrue(BridgeExternalDownloads.validTree(DocumentsContract.buildTreeDocumentUri(provider, "primary:Download/TV Bridge")))
-        for (id in listOf("primary:Download", "primary:", "primary:Download/TV Bridge/sub", "usb:Download/TV Bridge")) {
+        assertTrue(BridgeExternalDownloads.validTree(DocumentsContract.buildTreeDocumentUri(provider, "primary:Download")))
+        for (id in listOf("primary:", "primary:Download/TV Bridge/sub", "primary:Download/other", "usb:Download/TV Bridge")) {
             assertFalse(BridgeExternalDownloads.validTree(DocumentsContract.buildTreeDocumentUri(provider, id)))
         }
         assertFalse(BridgeExternalDownloads.validTree(DocumentsContract.buildTreeDocumentUri("example.invalid", "primary:Download/TV Bridge")))

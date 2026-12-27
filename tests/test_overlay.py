@@ -326,7 +326,7 @@ observer.observe(doc, { childList: true, subtree: true, attributes: true, attrib
         with (a.parent/'TvShell.kt').open('a') as f:
             f.write('\n    private val downloadsModel = ActiveModelsRepository.get(DownloadsModel::class, activity)\n        override val downloads get() = downloadsModel.downloads\n        override val downloadCommands get() = host.downloadCommands\n    override fun performAction(action: BrowserAction, origin: ActionOrigin): Boolean {\n        lifecycleScope.launch { downloadsModel.events.collect(::onDownloadEvent) }')
         (a.parent/'DownloadsNavigator.kt').write_text('        fun onScreenShown(shown: Boolean) {}\n        host.render(Screen(shown, filters, filter, freeSpace), focus)\n    fun actionsOf(item: DownloadItem): List<Action> {\n    fun perform(item: DownloadItem, action: Action) {\n        val finished = all.filter { !it.isActive }\nClearAllRequest(finished.size, all.size - finished.size, filesSize)')
-        (a.parent/'DeviceDownloads.kt').write_text('        DownloadFileActions.deleteFile(activity, item.toDownload())')
+        (a.parent/'DeviceDownloads.kt').write_text('    override fun fileExists(item: DownloadItem): Boolean = DownloadFiles.exists(activity, item.filepath)\n        DownloadFileActions.deleteFile(activity, item.toDownload())')
         (a.parent.parent.parent/'browser'/'DownloadsModel.kt').write_text('    val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()\n                _downloads.value = items')
         action_bar = a.parent/'view'/'ActionBar.kt'
         action_bar.parent.mkdir(parents=True, exist_ok=True)

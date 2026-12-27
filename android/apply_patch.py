@@ -198,7 +198,7 @@ bs = replace(bs, '    interface Host {', '''    interface Host {
 b = manifest.read_text()
 if 'android.permission.INTERNET' not in b:
     b = replace(b, '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />', '    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />')
-b = replace(b, '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />', '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />')
+b = replace(b, '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />', '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />')
 b = replace(b, '        <!-- the built-in player in a picture-in-picture window', '''        <service android:name=".activity.main.BridgeFileService"
             android:exported="false" android:foregroundServiceType="dataSync" />
         <activity android:name=".activity.main.BridgeSetupActivity"
@@ -1373,6 +1373,8 @@ downloads_nav_text = replace(downloads_nav_text, '        val finished = all.fil
 downloads_nav_text = replace(downloads_nav_text, 'ClearAllRequest(finished.size, all.size - finished.size, filesSize)', 'ClearAllRequest(finished.size, all.count { it.isActive }, filesSize)')
 device_downloads = pkg/'DeviceDownloads.kt'
 device_downloads_text = replace(device_downloads.read_text(), '        DownloadFileActions.deleteFile(activity, item.toDownload())', '''        if (!BridgeExternalDownloads.external(item)) DownloadFileActions.deleteFile(activity, item.toDownload())''')
+device_downloads_text = replace(device_downloads_text, '    override fun fileExists(item: DownloadItem): Boolean = DownloadFiles.exists(activity, item.filepath)', '''    override fun fileExists(item: DownloadItem): Boolean =
+        BridgeExternalDownloads.safeExternalRow(item) && DownloadFiles.exists(activity, item.filepath)''')
 
 action_bar_test = root/'app/src/test/java/com/phlox/tvwebbrowser/activity/main/view/ActionBarLayoutTest.kt'
 action_bar_test_text = replace(action_bar_test.read_text(), '    fun stateSurvivesARebuild() {', '''    fun downloadsMirrorVideoIconDimmingWithoutDisablingTheButton() {

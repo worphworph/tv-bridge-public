@@ -89,7 +89,12 @@ internal object BridgeDownloadLocation {
         value == rootRelative || value == rootRelative.removeSuffix("/") ||
             value == legacyRelative || value == legacyRelative.removeSuffix("/")
     @Suppress("DEPRECATION")
-    fun directory(): File = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+    fun directory(): File {
+        val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
+        val expected = File(Environment.getExternalStorageDirectory().canonicalFile, Environment.DIRECTORY_DOWNLOADS)
+        require(root == expected) { "Downloads root redirected" }
+        return root
+    }
     private val partialSuffixes = listOf(".part", ".partial", ".tmp", ".crdownload", ".download", ".aria2")
     fun visibleName(name: String): Boolean =
         name.isNotEmpty() && name != "." && name != ".." &&

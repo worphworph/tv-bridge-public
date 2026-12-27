@@ -617,7 +617,7 @@ internal class BridgeExternalDownloads(
             if (!external(item) || !item.filepath.startsWith("/")) return true
             if (!hasRootAccess()) return false
             val file = File(item.filepath)
-            val root = BridgeDownloadLocation.directory()
+            val root = runCatching { BridgeDownloadLocation.directory() }.getOrNull() ?: return false
             return file.name == item.filename && listOf(BridgeDownloadLocation.rootRelative, BridgeDownloadLocation.legacyRelative)
                 .any { BridgeDownloadLocation.directFile(root,it,file) }
         }

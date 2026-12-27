@@ -22,12 +22,12 @@ import org.json.JSONObject
 import java.io.File
 import java.net.URI
 
-internal data class BridgeConfig(val endpoint: String, val token: String, val enabled: Boolean, val backgroundFiles: Boolean = false) {
+internal data class BridgeConfig(val endpoint: String, val token: String, val enabled: Boolean, val backgroundFiles: Boolean = false, val browserAiControl: Boolean = false) {
     companion object {
         private fun file(c: Context) = AtomicFile(File(c.noBackupFilesDir, "tv-bridge.json"))
         fun read(c: Context): BridgeConfig? = runCatching {
             val j = JSONObject(String(file(c).readFully(), Charsets.UTF_8))
-            val saved = BridgeConfig(j.getString("endpoint"), j.getString("token"), j.getBoolean("enabled"), j.optBoolean("background_files", false)).also { require(valid(it.endpoint, it.token)) }
+            val saved = BridgeConfig(j.getString("endpoint"), j.getString("token"), j.getBoolean("enabled"), j.optBoolean("background_files", false), j.optBoolean("browser_ai_control", false)).also { require(valid(it.endpoint, it.token)) }
             // Only a signed build explicitly configured for the verified new relay may migrate
             // the matching factory credential. Preserve custom endpoints/tokens and disabled state.
             if (BridgeDefaults.endpoint != BridgeDefaults.legacyEndpoint &&
@@ -46,7 +46,7 @@ internal data class BridgeConfig(val endpoint: String, val token: String, val en
             val f = file(c)
             val out = f.startWrite()
             try {
-                out.write(JSONObject().put("endpoint", value.endpoint.trimEnd('/')).put("token", value.token).put("enabled", value.enabled).put("background_files", value.backgroundFiles).put("migration_target", BridgeDefaults.endpoint).toString().toByteArray(Charsets.UTF_8))
+                out.write(JSONObject().put("endpoint", value.endpoint.trimEnd('/')).put("token", value.token).put("enabled", value.enabled).put("background_files", value.backgroundFiles).put("browser_ai_control", value.browserAiControl).put("migration_target", BridgeDefaults.endpoint).toString().toByteArray(Charsets.UTF_8))
                 f.finishWrite(out)
             } catch (e: Exception) { f.failWrite(out); throw e }
         }
@@ -72,10 +72,11 @@ class BridgeSetupActivity : BridgeLocalActivity() {
         val endpoint = EditText(this).apply { hint = "https://twoj-serwer.example"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI; setSingleLine(true); setText(initialEndpoint) }
         val token = EditText(this).apply { hint = "Token urządzenia"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setSingleLine(true); setText(initialToken); isSaveEnabled = false }
         val enabled = CheckBox(this).apply { text = "Włącz zdalne otwieranie stron"; isChecked = old?.enabled ?: preset }
+        val aiControl = CheckBox(this).apply { text = "Browser AI Control (eksperymentalne)"; isChecked = old?.browserAiControl ?: false }
         val background = CheckBox(this).apply { text = "Odbieraj pliki również w tle"; isChecked = old?.backgroundFiles ?: false }
-        panel.addView(endpoint); panel.addView(token); panel.addView(enabled); panel.addView(background)
+        panel.addView(endpoint); panel.addView(token); panel.addView(enabled); panel.addView(aiControl); panel.addView(background)
         panel.addView(TextView(this).apply { text = "Tryb w tle odbiera pliki bez otwierania przeglądarki. Sterowanie stronami wymaga aktywnego okna. System może zakończyć usługę." })
-        fun currentConfig() = BridgeConfig(endpoint.text.toString().trim().trimEnd('/'), token.text.toString().trim(), enabled.isChecked, background.isChecked && enabled.isChecked)
+        fun currentConfig() = BridgeConfig(endpoint.text.toString().trim().trimEnd('/'), token.text.toString().trim(), enabled.isChecked, background.isChecked && enabled.isChecked, aiControl.isChecked && enabled.isChecked)
         val live = TextView(this).apply { text = BridgeSession.liveStatus(); textSize = 16f }
         panel.addView(live)
         uiScope.launch {

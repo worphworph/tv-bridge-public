@@ -252,6 +252,7 @@
         fun reject(reason: String) = receipt(org.json.JSONObject()
             .put("state","rejected").put("error",reason),"rejected")
         if (!standalone || android.os.SystemClock.elapsedRealtime() >= deadline) return reject("claim_deadline")
+        if (BridgeConfig.read(this@MainActivity)?.browserAiControl != true) return reject("browser_ai_control_disabled")
         bridgeProtocol15ReaderDenial(controller.currentTab.value)?.let { return reject(it) }
         val a = step.optJSONObject("args") ?: return reject("invalid_args")
         val mode = a.optString("mode")

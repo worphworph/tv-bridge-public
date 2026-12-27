@@ -191,6 +191,7 @@ jobs:
           git -C upstream rev-parse HEAD > candidate/UPSTREAM_COMMIT.txt
           cp upstream/LICENSE.md candidate/UPSTREAM_LICENSE.md
           (cd candidate && sha256sum *.apk > SHA256SUMS)
+          cat candidate/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: TV-Bridge-unsigned-arm64

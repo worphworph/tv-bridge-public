@@ -87,3 +87,14 @@ test('mixed form and verified click use one workflow, opt-in protocol 18',()=>{
  assert.deepEqual(validateSteps([task]),[task]);
  assert.throws(()=>validateSteps([{...task,args:{...task.args,form:{snapshot_id:'a'.repeat(32),items:[{action:'fill_snippet',element_id:1,snippet_id:'b'.repeat(32),revision:1}]}}}]));
 });
+
+test('native interface state, close, and address editing require protocol 19',()=>{
+ const read=step({mode:'state'}),close=step({mode:'close',target:'settings'}),edit=step({mode:'address',operation:'replace',expected_address:'https://example.org/',start:19,end:20,text:'/demo'});
+ for(const s of [read,close,edit]){assert.equal(supportedStep(s,18),false);assert.equal(supportedStep(s,19),true);assert.deepEqual(validateSteps([s]),[s]);}
+ assert.throws(()=>validateSteps([step({mode:'close',target:'site_data'})]));
+ assert.throws(()=>validateSteps([step({mode:'address',operation:'replace',expected_address:'abc',start:2,end:5,text:'x'})]));
+ assert.equal(capabilitiesFor(18).find(x=>x.action==='native.ui').args.properties.operation,undefined);
+ const receipt={results:[{action:'native.ui',state:'completed',interface:{chrome_visible:true,transitioning:false,media_fullscreen:false,page_visible:false,panels:['settings']}}],remaining_steps:0,stop_reason:'finished'};
+ assert.equal(validProtocol15Receipt(read,receipt),true);
+ assert.equal(validProtocol15Receipt(edit,{results:[{action:'native.ui',state:'completed',edited_chars:24,navigation_requested:false}],remaining_steps:0,stop_reason:'finished'}),true);
+});

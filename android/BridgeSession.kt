@@ -155,7 +155,7 @@ internal class BridgeSession(private val context: Context) {
                         }
                         val pollStarted = android.os.SystemClock.elapsedRealtime()
                         val result = withContext(Dispatchers.IO) { request(cfg, "/device/poll",
-                            JSONObject().put("protocol", 15).put("publication_recovery", true).put("native_filters", cfg.browserAiControl).put("native_ui", cfg.browserAiControl).put("mode", mode).put("file_progress", true)) }
+                            JSONObject().put("protocol", 15).put("publication_recovery", true).put("native_filters", cfg.browserAiControl).put("native_ui", cfg.browserAiControl).put("native_ui_state", cfg.browserAiControl).put("mode", mode).put("file_progress", true)) }
                         failures = 0
                         if (liveGeneration == thisGeneration) {
                             lastLivePoll = android.os.SystemClock.elapsedRealtime()

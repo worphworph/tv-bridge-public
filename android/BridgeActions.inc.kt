@@ -253,9 +253,13 @@
         fun reject(reason: String) = receipt(BrowserAiControl.rejection(reason))
         if (!standalone || android.os.SystemClock.elapsedRealtime() >= deadline) return reject("claim_deadline")
         if (BridgeConfig.read(this@MainActivity)?.browserAiControl != true) return reject("browser_ai_control_disabled")
-        bridgeProtocol15ReaderDenial(controller.currentTab.value)?.let { return reject(it) }
         val args=step.optJSONObject("args") ?: return reject("invalid_args")
+        val uiMode=args.optString("mode")
+        val uiStateOrClose=uiMode in setOf("state","close","open","address")
+        val denial=bridgeProtocol15ReaderDenial(controller.currentTab.value)
+        if(denial!=null && !(uiStateOrClose&&denial=="browser_overlay_blocks_input"))return reject(denial)
         if(args.optString("mode")=="site_apply") return receipt(executeBrowserAiSiteGroup(args))
+        if(uiMode=="address")return try { receipt(shell.bridgeAiAddress(args)) } catch (_: Exception) { reject("address_operation_unconfirmed") }
         if (args.optString("target") in setOf("site","site_data")) {
             val tab=controller.currentTab.value ?: return reject("no_active_tab")
             if (!tvBridge.validPage(tab.url) || args.optString("expected_url") != tab.url || tab.loading)
@@ -940,6 +944,20 @@
                         }
     }
 
+    private suspend fun bridgeLegacyZoom(a: org.json.JSONObject, out: org.json.JSONObject, tab: com.phlox.tvwebbrowser.model.BrowserTab) {
+        val expected=tab.url
+        val value=kotlinx.coroutines.CompletableDeferred<Int>()
+        when(a.getString("direction")){
+            "in" -> controller.zoomIn(tab){value.complete(it)}
+            "out" -> controller.zoomOut(tab){value.complete(it)}
+            else -> error("invalid_direction")
+        }
+        out.put("state","zoom_requested")
+        val measured=kotlinx.coroutines.withTimeoutOrNull(1800L){value.await()}
+        if(measured!=null && controller.currentTab.value===tab && tab.url==expected && measured>0)
+            out.put("zoom_percent",measured).put("observation",org.json.JSONObject().put("verified",true).put("kind","zoom_percent_observed"))
+    }
+
     private suspend fun executeBridgeLegacy(command: org.json.JSONObject): org.json.JSONObject {
         bridgeAfterAck = null
         require(space == BrowserSpace.MAIN && !com.phlox.tvwebbrowser.AppContext.kidsProfile) { "profile_unavailable" }
@@ -1174,7 +1192,7 @@
                             .put("popup_block_level", saved?.popupBlockLevel ?: com.phlox.tvwebbrowser.model.HostConfig.DEFAULT_BLOCK_POPUPS_VALUE)
                             .put("effective_popup_block_level", if (BridgeSiteLeases.remaining(tab,"popups") > 0) com.phlox.tvwebbrowser.model.HostConfig.POPUP_BLOCK_NONE else saved?.popupBlockLevel ?: com.phlox.tvwebbrowser.model.HostConfig.DEFAULT_BLOCK_POPUPS_VALUE)
                             .put("blocked_ads", tab.blockedAds).put("blocked_popups", tab.blockedPopups)
-                            .put("site_revision", bridgeAiSiteRevision(tab))
+                            .put("site_revision", bridgeAiSiteRevision(tab)).put("site_zoom_percent",controller.bridgeStoredPageZoom(tab) ?: org.json.JSONObject.NULL)
                             .put("site_view", state.siteView.name).put("site_view_available", state.siteViewAvailable)
                             .put("site_view_is_default", state.siteViewIsDefault).put("player", state.player.name)
                             .put("player_is_default", state.playerIsDefault).put("site_data_clearable", state.siteDataClearable)
@@ -1698,14 +1716,7 @@
                         commands.perform(BrowserAction.CLICK)
                         out.put("state", "input_requested")
                     }
-                    "page.zoom" -> {
-                        when (a.getString("direction")) {
-                            "in" -> controller.zoomIn(current()) {}
-                            "out" -> controller.zoomOut(current()) {}
-                            else -> error("invalid_direction")
-                        }
-                        out.put("state", "zoom_requested")
-                    }
+                    "page.zoom" -> bridgeLegacyZoom(a,out,current())
                     "page.site_view" -> {
                         val view = when (a.getString("mode")) {
                             "desktop" -> SiteView.DESKTOP

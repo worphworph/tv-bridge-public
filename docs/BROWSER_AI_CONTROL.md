@@ -101,3 +101,13 @@ Open source-only follow-ups (no APK build until approved):
 5. Termux download progress: deferred by user. Later, optional local progress events from existing pull.py to existing TV Bridge progress UI, at most once/second, no polling or new server/process. Keep download, checksum and generic repository behavior unchanged. Do not modify Termux now.
 
 Source-only changes go to public browser main; Cloudflare relay extension remains in private main with existing opt-in. Tests must verify actual device behavior, not merely source or command acknowledgment.
+
+
+## Follow-up source changes (not compiled or deployed)
+- Details summary accessible names and exact newly visible output/status observation support existing grouped page.workflow. Regression tests passed.
+- Explicit logical outline for selected Home search input even when author hover rules exist; chooser styling unchanged. Hardware retest required.
+- Local Termux indicator receiver only while activity resumed; progress events are display-only, existing download and incoming transfer priorities retained. Action org.tvbridge.browser.TERMUX_DOWNLOAD_PROGRESS, fields id/name/written/total/state; states progress/finished/failed, total 0 denotes unknown size. Script has not been changed. After APK and sender verified, add optional sender events without modifying downloader and verify both known/unknown totals, progress and completion.
+- Native UI source: protocol 19 opt-in extension for state and close (settings/main); reports chrome visibility, transitions, panels, page/media view. Address read/copy/set/replace operates on native editor with exact expected draft, no implicit navigation. Sensitive addresses redacted from read response; copy stays in local system clipboard. New modes are not advertised to protocol 18 browsers.
+- Zoom: report real existing engine callback value when available; site settings expose stored host zoom separately from visual/pinch zoom.
+- Desired later: grouped multipage forms, required-field/validation feedback, semantic page sections, reuse the existing local vault for named API keys and origin-specific passwords. User wants a one-time vault population for Stremio integrations (TMDB, MDBList, Trakt, Real-Debrid); no secret literals in public source, no account credential collection yet. Keep lightweight and do not store passwords in clipboard history.
+- Tests: 206 JavaScript and 18 Python/source tests passed; Android rebuild and real-device UI acceptance still pending. No compilation or production update authorized for these follow-ups.

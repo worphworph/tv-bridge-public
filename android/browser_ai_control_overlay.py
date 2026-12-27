@@ -7,6 +7,10 @@ def apply(root,here):
         assert s.count(old)==1,(str(p),old,s.count(old))
         p.write_text(s.replace(old,new,1))
     (base/'BrowserAiControl.kt').write_bytes((here/'BrowserAiControl.kt').read_bytes())
+    controller=root/'app/src/main/java/com/phlox/tvwebbrowser/browser/BrowserController.kt'
+    update(controller,'    private fun pageZoomOf(host: String): Int =','''    internal fun bridgeStoredPageZoom(tab: BrowserTab): Int? = pageHostOf(tab)?.let(::pageZoomOf)
+
+    private fun pageZoomOf(host: String): Int =''')
     update(base/'SettingsNavigator.kt','    private fun sectionsOf(category: Category): List<Section> = when (category) {','''    internal fun browserAiSections(category: Category): List<Section> = sectionsOf(category)
 
     private fun sectionsOf(category: Category): List<Section> = when (category) {''')
@@ -15,20 +19,80 @@ def apply(root,here):
         else com.phlox.tvwebbrowser.activity.main.BrowserAiControl.rejection("settings_unavailable")
 
     fun show(category: Category? = null) {''')
+    bar=base/'view/ActionBar.kt'
+    update(bar,'    fun isEditingAddress(): Boolean = editing','''    internal fun bridgeAiAddressDraft(): String =
+        if(editing)vb.etUrl.text.toString() else BridgeDisplayText.editableAddress(rawAddress)
+
+    internal fun bridgeAiEditAddress(expected: String, start: Int, end: Int, text: String): Int? {
+        val before=bridgeAiAddressDraft()
+        if(before!=expected||start !in 0..end||end>before.length)return null
+        val editingText=before.replaceRange(start,end,text)
+        if(editingText.length>BridgeDisplayText.ADDRESS_EDITOR_LIMIT||editingText.any{it.isISOControl()})return null
+        if(!editing)startEditing(selectAllLater=false,showKeyboard=false)
+        if(vb.etUrl.text.toString()!=before)return null
+        vb.etUrl.setText(editingText)
+        vb.etUrl.setSelection((start+text.length).coerceAtMost(vb.etUrl.length()))
+        return if(vb.etUrl.text.toString()==editingText)editingText.length else null
+    }
+
+    fun isEditingAddress(): Boolean = editing''')
+    update(bar,'    private fun startEditing(selectAllLater: Boolean) {',
+        '    private fun startEditing(selectAllLater: Boolean, showKeyboard: Boolean = true) {')
+    update(bar,'        imm.showSoftInput(vb.etUrl, InputMethodManager.SHOW_IMPLICIT)',
+        '        if(showKeyboard)imm.showSoftInput(vb.etUrl, InputMethodManager.SHOW_IMPLICIT)')
     update(base/'BrowserShell.kt','    fun showPage()','''    fun bridgeAiControl(args: org.json.JSONObject): org.json.JSONObject =
+        BrowserAiControl.rejection("interface_unavailable")
+    suspend fun bridgeAiAddress(args: org.json.JSONObject): org.json.JSONObject =
         BrowserAiControl.rejection("interface_unavailable")
 
     fun showPage()''')
     update(base/'TvShell.kt','    override fun bridgeReaderReady(): Boolean =','''    override fun bridgeAiControl(args: org.json.JSONObject): org.json.JSONObject {
         if (!policy.settings) return BrowserAiControl.rejection("settings_unavailable")
-        if (args.optString("mode") != "open") return vb.vSettingsScreen.browserAiSettings(args)
+        val mode=args.optString("mode")
+        if(mode=="state"){
+            if(args.keys().asSequence().toSet()!=setOf("mode"))return BrowserAiControl.rejection("invalid_args")
+            val panels=org.json.JSONArray()
+            for((name,view) in listOf("settings" to vb.vSettingsScreen,"site" to vb.vSitePanel,
+                "bookmarks" to vb.vBookmarksPanel,"downloads" to vb.vDownloadsPanel,
+                "download_screen" to vb.vDownloadsScreen,"history" to vb.vHistoryScreen,
+                "send" to vb.vSendScreen,"videos" to vb.vVideosPanel,"tab_menu" to vb.vTabMenu,
+                "popup_menu" to vb.vPopupMenu,"find" to vb.vFindBar,"player" to vb.vPlayerScreen,
+                "video_choice" to vb.vVideoChoice,"cursor_menu" to vb.vCursorMenu))
+                if(view.isVisible)panels.put(name)
+            return org.json.JSONObject().put("state","completed").put("interface",
+                org.json.JSONObject().put("chrome_visible",vb.rlActionBar.isVisible&&!menuOverlayClosing)
+                    .put("transitioning",menuOverlayClosing||menuOverlayCapture!=null)
+                    .put("media_fullscreen",fullscreen||vb.vPlayerScreen.isOpen)
+                    .put("page_visible",vb.flWebViewContainer.isVisible&&!isPageUnderOverlay())
+                    .put("panels",panels))
+        }
+        if(mode=="close"){
+            val target=args.optString("target")
+            if(args.keys().asSequence().toSet()!=setOf("mode","target")||
+                target !in setOf("settings","main"))return BrowserAiControl.rejection("invalid_target")
+            if(fullscreen||takesDpad()||!BridgeRuntime.readerAllowed(activity))return BrowserAiControl.rejection("local_blocked")
+            if(target=="settings"){
+                vb.vSettingsScreen.hide()
+            }else{
+                vb.vSettingsScreen.hide()
+                vb.vHistoryScreen.hide()
+                vb.vDownloadsScreen.hide()
+                vb.vSendScreen.hide()
+                findInPage.close()
+                if(vb.rlActionBar.isVisible)hideMenuOverlay()
+                else focusPage()
+            }
+            return BrowserAiControl.requested(target)
+        }
+        if (mode != "open") return vb.vSettingsScreen.browserAiSettings(args)
+        if(fullscreen||takesDpad()||!BridgeRuntime.readerAllowed(activity))return BrowserAiControl.rejection("local_blocked")
         val target = args.optString("target")
         if (target !in BrowserAiControl.menuTargets) return BrowserAiControl.rejection("invalid_target")
         val keys=args.keys().asSequence().toSet()
         if(keys != (when(target) { "settings" -> setOf("mode","target","group"); "site","site_data" -> setOf("mode","target","expected_url"); else -> setOf("mode","target") }))
             return BrowserAiControl.rejection("invalid_args")
         when(target) {
-            "main" -> showMenuOverlay()
+            "main" -> if (!vb.rlActionBar.isVisible || menuOverlayClosing) showMenuOverlay() else Unit
             "lower" -> showMenuOverlay { bridgePageTools.getChildAt(0)?.requestFocus() }
             "settings" -> showSettings(BrowserAiControl.category(args.optString("group"))
                 ?: return BrowserAiControl.rejection("invalid_group"))
@@ -47,6 +111,53 @@ def apply(root,here):
             }
         }
         return BrowserAiControl.requested(target)
+    }
+
+    override suspend fun bridgeAiAddress(args: org.json.JSONObject): org.json.JSONObject {
+        if(!policy.settings||fullscreen||takesDpad()||!BridgeRuntime.readerAllowed(activity))
+            return BrowserAiControl.rejection("local_blocked")
+        val tab=controller.currentTab.value ?: return BrowserAiControl.rejection("no_active_tab")
+        if(tab.incognito||tab.loading||!activity.hasWindowFocus())return BrowserAiControl.rejection("browser_unavailable")
+        val value=vb.vActionBar.bridgeAiAddressDraft()
+        val op=args.optString("operation")
+        val keys=args.keys().asSequence().toSet()
+        if(op=="read"){
+            if(keys!=setOf("mode","operation"))return BrowserAiControl.rejection("invalid_args")
+            val uri=android.net.Uri.parse(value)
+            val redacted=uri.userInfo!=null||uri.host=="accounts.google.com"||
+                Regex("(?i)([?&#])(?:code|token|api[_-]?key|access_token|id_token|password|secret|session_state|oauth_token)=").containsMatchIn(value)
+            val state=org.json.JSONObject().put("editing",vb.vActionBar.isEditingAddress()).put("redacted",redacted)
+            if(!redacted)state.put("text",value)
+            return org.json.JSONObject().put("state","completed").put("address",state)
+        }
+        if(op=="copy"){
+            if(keys!=setOf("mode","operation")||value.isEmpty())return BrowserAiControl.rejection("invalid_args")
+            host.copyToClipboard(value)
+            return org.json.JSONObject().put("state","completed").put("copied_chars",value.length)
+        }
+        if(op !in setOf("set","replace"))return BrowserAiControl.rejection("invalid_operation")
+        val expected=if(op=="set")setOf("mode","operation","expected_address","text") else
+            setOf("mode","operation","expected_address","text","start","end")
+        if(keys!=expected||args.optString("expected_address")!=value)return BrowserAiControl.rejection("address_changed")
+        val start=if(op=="set")0 else args.optInt("start",-1)
+        val end=if(op=="set")value.length else args.optInt("end",-1)
+        val text=args.getString("text")
+        if(start<0||end<start||end>value.length||text.length>2048||text.any{it.isISOControl()})
+            return BrowserAiControl.rejection("invalid_args")
+        // Do not close a pending settings or local confirmation pane to access the bar.
+        if(listOf(vb.vSettingsScreen,vb.vDownloadsScreen,vb.vHistoryScreen,vb.vSendScreen).any{it.isVisible})
+            return BrowserAiControl.rejection("close_menu_first")
+        if(!vb.rlActionBar.isVisible||menuOverlayClosing){
+            val shown=kotlinx.coroutines.CompletableDeferred<Boolean>()
+            showMenuOverlay{shown.complete(true)}
+            if(kotlinx.coroutines.withTimeoutOrNull(1800L){shown.await()}!=true)
+                return BrowserAiControl.rejection("address_unavailable")
+        }
+        if(controller.currentTab.value!==tab||!activity.hasWindowFocus()||!BridgeRuntime.readerAllowed(activity))
+            return BrowserAiControl.rejection("address_changed")
+        val length=vb.vActionBar.bridgeAiEditAddress(value,start,end,text)
+            ?: return BrowserAiControl.rejection("address_changed")
+        return org.json.JSONObject().put("state","completed").put("edited_chars",length).put("navigation_requested",false)
     }
 
     override fun bridgeReaderReady(): Boolean =''')

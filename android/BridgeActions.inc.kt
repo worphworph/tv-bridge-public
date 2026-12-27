@@ -174,8 +174,8 @@
                     while(sameTab()){
                         if(!tab.loading && tab.url==plan.url && tab.isWebEngineCreated){
                             val r=tab.webEngine.bridgeDocument(org.json.JSONObject()
-                                .put("action","prepare_api_key").put("expected_url",plan.url)
-                                .put("origin",plan.origin).put("field",plan.field))
+                                .put("action","prepare_api_keys").put("expected_url",plan.url)
+                                .put("origin",plan.origin).put("fields",org.json.JSONArray(plan.items.map { it.field })))
                             if(r.has("key_id"))return@withTimeoutOrNull r
                             if(r.optString("error")=="api_key_ambiguous")break
                         }else if(!tab.loading && tab.url!=plan.url && tab.url!="about:blank")break
@@ -185,18 +185,180 @@
                 }
                 require(prepared!=null && sameTab() && tab.url==plan.url && !tab.loading &&
                     android.os.SystemClock.elapsedRealtime()<plan.expires)
-                val secret=BridgeVault(this@MainActivity).localApiKey(plan.entryId,plan.revision,plan.origin)
+                val vault=BridgeVault(this@MainActivity)
+                val items=org.json.JSONArray()
+                for (item in plan.items) {
+                    val secret=vault.localApiKey(item.entryId,item.revision,plan.origin,plan.autoApproved)
+                    items.put(org.json.JSONObject().put("field",item.field).put("secret",secret))
+                }
                 require(sameTab() && tab.url==plan.url && !tab.loading && android.os.SystemClock.elapsedRealtime()<plan.expires)
                 val result=tab.webEngine.bridgeDocument(org.json.JSONObject()
-                    .put("action","local_api_key").put("expected_url",plan.url).put("origin",plan.origin)
-                    .put("key_id",prepared.getString("key_id")).put("field",plan.field).put("secret",secret))
+                    .put("action","local_api_keys").put("expected_url",plan.url).put("origin",plan.origin)
+                    .put("key_id",prepared.getString("key_id")).put("items",items))
                 filled=result.optBoolean("filled")
             }catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(_:Exception){}
             android.widget.Toast.makeText(this@MainActivity,
-                if(filled)"Wypełniono klucz. Sprawdź i zakończ konfigurację lokalnie."
+                if(filled)"Wypełniono klucze. Sprawdź i zakończ konfigurację lokalnie."
                 else "Nie potwierdzono wypełnienia klucza. Nie ponawiaj bez sprawdzenia strony.",
                 android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private suspend fun bridgeRequestLogin(a:org.json.JSONObject,out:org.json.JSONObject,
+                                          tab:com.phlox.tvwebbrowser.model.BrowserTab) {
+        val url=tab.url
+        require(a.getString("expected_url")==url)
+        val origin=BridgeVault.pageOrigin(url)
+        val vault=BridgeVault(this)
+        val id=a.getString("entry_id")
+        val revision=a.getInt("revision")
+        val mode=a.optString("mode","login")
+        require(mode in listOf("login","register"))
+        fun validLogin()=controller.currentTab.value===tab && tab.url==url &&
+            !tab.incognito && !tab.loading && tab.isWebEngineCreated && hasWindowFocus() &&
+            !shell.takesDpad() && !isFinishing && !isFullscreen && !switchingSpace &&
+            space==BrowserSpace.MAIN && !com.phlox.tvwebbrowser.AppContext.kidsProfile
+        require(validLogin())
+        val rows=vault.list()
+        val entry=(0 until rows.length()).map{rows.getJSONObject(it)}.singleOrNull{
+            it.getString("id")==id && it.getInt("revision")==revision &&
+                it.getString("origin")==origin && it.getString("kind")=="password"
+        }?:error("vault_entry_unavailable")
+        require(validLogin())
+        val prepared=tab.webEngine.bridgeDocument(org.json.JSONObject()
+            .put("action","prepare_login").put("expected_url",url).put("origin",origin)
+            .put("has_username",entry.optString("username").isNotEmpty()).put("mode",mode))
+        val plan=prepared.optString("login_id")
+        if(plan.isEmpty()||!validLogin()){
+            out.put("state","rejected").put("error","login_form_unavailable")
+            return
+        }
+        val automatic=entry.optBoolean("allow_ai_fill",false)
+        val deadline=android.os.SystemClock.elapsedRealtime()+30000L
+        suspend fun applyLogin(requireAuto:Boolean):Boolean {
+            require(validLogin() && android.os.SystemClock.elapsedRealtime()<deadline)
+            val login=vault.localLogin(id,revision,origin,requireAuto)
+            require(validLogin() && android.os.SystemClock.elapsedRealtime()<deadline)
+            val result=tab.webEngine.bridgeDocument(org.json.JSONObject()
+                .put("action","local_login").put("expected_url",url).put("origin",origin)
+                .put("login_id",plan).put("mode",mode).put("username",login.username).put("password",login.password))
+            return result.optBoolean("filled")
+        }
+        if(automatic){
+            val filled=applyLogin(true)
+            out.put("state",if(filled)"completed" else "input_requested")
+                .put("observation",org.json.JSONObject().put("verified",filled).put("kind","vault_form_filled"))
+                .put("origin",origin)
+            return
+        }
+        fun fill(requireAuto:Boolean){
+            lifecycleScope.launch{
+                try{
+                    kotlinx.coroutines.withTimeoutOrNull(1000L){
+                        while(!hasWindowFocus())kotlinx.coroutines.delay(50)
+                    }
+                    val filled=applyLogin(requireAuto)
+                    android.widget.Toast.makeText(this@MainActivity,
+                        if(filled)"Wypełniono formularz." else "Nie potwierdzono wypełnienia formularza.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                catch(_:Exception){
+                    android.widget.Toast.makeText(this@MainActivity,"Nie wypełniono formularza. Sprawdź stronę i wpis w sejfie.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        bridgeAfterAck={
+            if(validLogin() && android.os.SystemClock.elapsedRealtime()<deadline){
+                run{
+                    val dialog=android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("TV Bridge — wypełnij logowanie?")
+                        .setMessage("Wpis: "+entry.getString("name")+"\nWitryna: "+origin+
+                            "\nHasło pozostaje na urządzeniu. Formularz nie zostanie wysłany automatycznie.")
+                        .setNegativeButton("Anuluj",null)
+                        .setPositiveButton("Wypełnij"){_,_->fill(false)}.create()
+                    BridgeRuntime.showProtected(this@MainActivity,dialog)
+                }
+            }
+        }
+        out.put("state","input_requested").put("confirmation",if(automatic)"saved_entry_permission" else "local_dialog_required")
+            .put("origin",origin)
+    }
+
+    private suspend fun bridgeRequestApiKeys(a:org.json.JSONObject,out:org.json.JSONObject,
+                                             tab:com.phlox.tvwebbrowser.model.BrowserTab) {
+        val url=tab.url
+        require(a.getString("expected_url")==url)
+        val origin=BridgeVault.pageOrigin(url)
+        val parsed=java.net.URI(url)
+        require(parsed.rawQuery==null && parsed.rawFragment==null)
+        val group=a.optJSONArray("items")
+        require(group==null||(!a.has("entry_id")&&!a.has("revision")&&!a.has("field")))
+        val items=(if(group==null)listOf(a) else (0 until group.length()).map{group.getJSONObject(it)}).map{
+            val field=it.getString("field").trim()
+            require(field.length in 1..120)
+            BridgeProtectedKey.Item(it.getString("entry_id"),it.getInt("revision"),field)
+        }
+        require(items.size in 1..8 && items.map{it.field.lowercase(java.util.Locale.ROOT)}.distinct().size==items.size)
+        fun valid()=controller.currentTab.value===tab && tab.url==url && !tab.incognito &&
+            !tab.loading && !isFinishing && !switchingSpace && !isFullscreen && space==BrowserSpace.MAIN &&
+            !com.phlox.tvwebbrowser.AppContext.kidsProfile && hasWindowFocus() && !shell.takesDpad()
+        require(valid())
+        val rows=BridgeVault(this).list()
+        val entries=items.map{item->
+            (0 until rows.length()).map{rows.getJSONObject(it)}.singleOrNull{
+                it.getString("id")==item.entryId && it.getInt("revision")==item.revision &&
+                    it.getString("origin")==origin && it.getString("kind")=="api_key"
+            }?:error("vault_entry_unavailable")
+        }
+        require(valid())
+        val automatic=entries.all{it.optBoolean("allow_ai_fill",false)}
+        val deadline=android.os.SystemClock.elapsedRealtime()+30000L
+        bridgeAfterAck={
+            if(valid() && android.os.SystemClock.elapsedRealtime()<deadline){
+                if(automatic){
+                    BridgeProtectedKey.offer(url,origin,items,true)
+                    toggleIncognitoMode()
+                }else{
+                    val dialog=android.app.AlertDialog.Builder(this)
+                        .setTitle("TV Bridge — wypełnij klucze API")
+                        .setMessage("Witryna: "+origin+"\n"+items.zip(entries).joinToString("\n"){(item,entry)->entry.getString("name")+" → "+item.field}+
+                            "\nOtworzę nową kartę prywatną. Formularz nie zostanie wysłany automatycznie.")
+                        .setNegativeButton("Anuluj",null)
+                        .setPositiveButton("Otwórz i wypełnij"){_,_->
+                            if(controller.currentTab.value===tab && tab.url==url && !tab.loading &&
+                                !isFinishing && !switchingSpace && space==BrowserSpace.MAIN &&
+                                android.os.SystemClock.elapsedRealtime()<deadline){
+                                BridgeProtectedKey.offer(url,origin,items,false)
+                                toggleIncognitoMode()
+                            }
+                        }.create()
+                    BridgeRuntime.showProtected(this,dialog)
+                }
+            }
+        }
+        out.put("state","input_requested").put("confirmation",if(automatic)"saved_entry_permission" else "local_dialog_required")
+            .put("origin",origin).put("private_handoff",true).put("requested_fields",items.size)
+    }
+
+    private suspend fun bridgeVaultCandidates(tab:com.phlox.tvwebbrowser.model.BrowserTab,doc:org.json.JSONObject) {
+        val fields=doc.optJSONObject("protected_fields")?.optJSONArray("fields")?:return
+        if(fields.length()==0)return
+        val origin=try{BridgeVault.pageOrigin(tab.url)}catch(_:Exception){return}
+        val kinds=(0 until fields.length()).map{fields.getJSONObject(it).getString("kind")}.toSet()
+        val rows=BridgeVault(this).list()
+        val result=org.json.JSONArray()
+        for(i in 0 until rows.length()){
+            val row=rows.getJSONObject(i)
+            if(row.getString("origin")!=origin||row.getString("kind") !in kinds)continue
+            row.remove("username")
+            result.put(row)
+            if(result.length()>=20)break
+        }
+        doc.put("vault_candidates",result)
+        while(result.length()>0&&doc.toString().toByteArray(Charsets.UTF_8).size>27500){
+            result.remove(result.length()-1);doc.put("vault_candidates_limited",true)
         }
     }
 
@@ -1316,7 +1478,9 @@
                             } else if (document.has("error")) {
                                 out.put("document_status", document.optString("error").take(100))
                             } else {
-                                out.put("document_status", "ready").put("document", bindState(tab, document))
+                                if(a.optString("vault")=="yes")bridgeVaultCandidates(tab,document)
+                                if(controller.currentTab.value!==tab||tab.url!=request.getString("expected_url")||tab.loading)out.put("document_status","page_changed")
+                                else out.put("document_status", "ready").put("document", bindState(tab, document))
                             }
                         }
                     }
@@ -1841,111 +2005,12 @@
                         }
                     }
                     "vault.request_login" -> {
-                        require(steps.length() == 1 && a.has("expected_url"))
-                        val tab = current()
-                        val url = tab.url
-                        val origin = BridgeVault.pageOrigin(url)
-                        val vault = BridgeVault(this)
-                        val id = a.getString("entry_id")
-                        val revision = a.getInt("revision")
-                        fun validLogin() = controller.currentTab.value === tab && tab.url == url &&
-                            !tab.incognito && !tab.loading && tab.isWebEngineCreated && hasWindowFocus() &&
-                            !shell.takesDpad() && !isFinishing && !isFullscreen && !switchingSpace &&
-                            space == BrowserSpace.MAIN && !com.phlox.tvwebbrowser.AppContext.kidsProfile
-                        require(validLogin())
-                        val rows = vault.list()
-                        val entry = (0 until rows.length()).map { rows.getJSONObject(it) }.singleOrNull {
-                            it.getString("id") == id && it.getInt("revision") == revision &&
-                                it.getString("origin") == origin && it.getString("kind") == "password"
-                        } ?: error("vault_entry_unavailable")
-                        require(validLogin())
-                        val prepared = tab.webEngine.bridgeDocument(org.json.JSONObject()
-                            .put("action", "prepare_login").put("expected_url", url).put("origin", origin)
-                            .put("has_username", entry.optString("username").isNotEmpty()))
-                        val plan = prepared.optString("login_id")
-                        if (plan.isEmpty() || !validLogin()) {
-                            out.put("state", "rejected").put("error", "login_form_unavailable")
-                        } else {
-                            val deadline = android.os.SystemClock.elapsedRealtime() + 30000L
-                            bridgeAfterAck = {
-                                if (validLogin() && android.os.SystemClock.elapsedRealtime() < deadline) {
-                                    val dialog = android.app.AlertDialog.Builder(this@MainActivity)
-                                        .setTitle("TV Bridge — wypełnij logowanie?")
-                                        .setMessage("Wpis: " + entry.getString("name") + "\nWitryna: " + origin +
-                                            "\nHasło pozostaje na tym urządzeniu. Formularz nie zostanie wysłany przez TV Bridge.")
-                                        .setNegativeButton("Anuluj", null)
-                                        .setPositiveButton("Wypełnij") { _, _ ->
-                                            lifecycleScope.launch {
-                                                try {
-                                                    // Wait for the native consent dialog to release window focus.
-                                                    kotlinx.coroutines.withTimeoutOrNull(1000L) {
-                                                        while (!hasWindowFocus()) kotlinx.coroutines.delay(50)
-                                                    }
-                                                    require(validLogin() && android.os.SystemClock.elapsedRealtime() < deadline)
-                                                    val login = vault.localLogin(id, revision, origin)
-                                                    require(validLogin() && android.os.SystemClock.elapsedRealtime() < deadline)
-                                                    val result = tab.webEngine.bridgeDocument(org.json.JSONObject()
-                                                        .put("action", "local_login").put("expected_url", url).put("origin", origin)
-                                                        .put("login_id", plan).put("username", login.username).put("password", login.password))
-                                                    android.widget.Toast.makeText(this@MainActivity,
-                                                        if (result.optBoolean("filled")) "Wypełniono formularz. Sprawdź i zaloguj się."
-                                                        else "Nie potwierdzono wypełnienia formularza.", android.widget.Toast.LENGTH_LONG).show()
-                                                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                                catch (_: Exception) {
-                                                    android.widget.Toast.makeText(this@MainActivity,
-                                                        "Nie wypełniono formularza. Sprawdź stronę i wpis w sejfie.",
-                                                        android.widget.Toast.LENGTH_LONG).show()
-                                                }
-                                            }
-                                        }.create()
-                                    dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-                                    BridgeRuntime.showProtected(this@MainActivity, dialog)
-                                }
-                            }
-                            out.put("state", "input_requested").put("confirmation", "local_dialog_required")
-                                .put("origin", origin)
-                        }
+                        require(steps.length()==1 && a.has("expected_url"))
+                        bridgeRequestLogin(a,out,current())
                     }
                     "vault.request_api_key" -> {
                         require(steps.length()==1 && policy.incognito && a.has("expected_url"))
-                        val tab=current()
-                        val url=tab.url
-                        val origin=BridgeVault.pageOrigin(url)
-                        val parsed=java.net.URI(url)
-                        require(parsed.rawQuery==null && parsed.rawFragment==null)
-                        val id=a.getString("entry_id")
-                        val revision=a.getInt("revision")
-                        val field=a.getString("field").trim()
-                        require(field.length in 1..120)
-                        fun valid()=controller.currentTab.value===tab && tab.url==url && !tab.incognito &&
-                            !tab.loading && !isFinishing && !switchingSpace && !isFullscreen && space==BrowserSpace.MAIN &&
-                            !com.phlox.tvwebbrowser.AppContext.kidsProfile
-                        require(valid() && hasWindowFocus() && !shell.takesDpad())
-                        val rows=BridgeVault(this).list()
-                        val entry=(0 until rows.length()).map{rows.getJSONObject(it)}.singleOrNull{
-                            it.getString("id")==id && it.getInt("revision")==revision &&
-                                it.getString("origin")==origin && it.getString("kind")=="api_key"
-                        }?:error("vault_entry_unavailable")
-                        require(valid() && hasWindowFocus())
-                        val deadline=android.os.SystemClock.elapsedRealtime()+30000L
-                        bridgeAfterAck={
-                            if(valid() && hasWindowFocus() && !shell.takesDpad() && android.os.SystemClock.elapsedRealtime()<deadline){
-                                val dialog = android.app.AlertDialog.Builder(this)
-                                    .setTitle("TV Bridge — chronione wypełnienie klucza API")
-                                    .setMessage("Wpis: "+entry.getString("name")+"\nWitryna: "+origin+"\nPole: "+field+
-                                        "\nOtworzę nową kartę prywatną. Sprawdź formularz i samodzielnie zakończ konfigurację. Zdalne sterowanie stroną będzie niedostępne.")
-                                    .setNegativeButton("Anuluj",null)
-                                    .setPositiveButton("Otwórz i wypełnij"){_,_->
-                                        if(valid() && android.os.SystemClock.elapsedRealtime()<deadline){
-                                            BridgeProtectedKey.offer(url,origin,id,revision,field)
-                                            toggleIncognitoMode()
-                                        }
-                                    }.create()
-                                BridgeRuntime.showProtected(this, dialog)
-                            }
-                        }
-                        out.put("state","input_requested").put("confirmation","local_dialog_required")
-                            .put("origin",origin).put("private_handoff",true)
+                        bridgeRequestApiKeys(a,out,current())
                     }
                     "vault.prepare_import" -> {
                         require(steps.length()==1 && !current().incognito && !shell.takesDpad())
@@ -2013,7 +2078,8 @@
                         matches.drop(offset).take(limit).forEach { row ->
                             page.put(org.json.JSONObject().put("id",row.getString("id"))
                                 .put("name",row.getString("name")).put("origin",row.getString("origin"))
-                                .put("kind",row.getString("kind")).put("revision",row.getInt("revision")))
+                                .put("kind",row.getString("kind")).put("revision",row.getInt("revision"))
+                                .put("allow_ai_fill",row.optBoolean("allow_ai_fill",false)))
                         }
                         out.put("items",page).put("total",matches.size).put("secret_fill_available",true).put("fill_requires_local_confirmation",true)
                     }

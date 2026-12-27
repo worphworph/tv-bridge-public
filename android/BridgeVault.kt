@@ -96,7 +96,7 @@ internal class BridgeVault(context: Context) {
     private fun metadata(id:String,row:JSONObject)=JSONObject().put("id",id)
         .put("name",row.getString("name")).put("origin",row.getString("origin"))
         .put("kind",row.getString("kind")).put("revision",row.getInt("revision"))
-        .put("username",row.optString("username"))
+        .put("username",row.optString("username")).put("allow_ai_fill",row.optBoolean("allow_ai_fill",false))
     private fun get(data:JSONObject,id:String,revision:Int):JSONObject {
         require(id.matches(Regex("[a-f0-9]{32}"))&&revision>0)
         val row=data.optJSONObject(id)?:error("vault_entry_missing")
@@ -116,14 +116,15 @@ internal class BridgeVault(context: Context) {
     }
     data class Login(val username:String,val password:String)
     // Native-only use after local approval. Never include Login in a relay receipt.
-    suspend fun localLogin(id:String,revision:Int,site:String):Login=withContext(Dispatchers.IO){
+    suspend fun localLogin(id:String,revision:Int,site:String,requireAuto:Boolean=false):Login=withContext(Dispatchers.IO){
         synchronized(lock){
             val row=get(load(),id,revision)
             require(row.getString("kind")=="password" && row.getString("origin")==origin(site)) { "vault_origin_mismatch" }
+            require(!requireAuto||row.optBoolean("allow_ai_fill",false)){"vault_approval_required"}
             Login(row.optString("username"),row.getString("secret"))
         }
     }
-    suspend fun save(name:String,site:String,kind:String,secret:String?,id:String?=null,revision:Int?=null,username:String?=null):JSONObject=withContext(Dispatchers.IO){
+    suspend fun save(name:String,site:String,kind:String,secret:String?,id:String?=null,revision:Int?=null,username:String?=null,allowAiFill:Boolean=false):JSONObject=withContext(Dispatchers.IO){
         require(name.isNotBlank()&&name==name.trim()&&name.length<=80&&name.none{it.code<32||it.code==127})
         require(kind in listOf("api_key","password"))
         require(username==null||username.length<=254&&username.none{it.code<32||it.code==127})
@@ -143,14 +144,16 @@ internal class BridgeVault(context: Context) {
             require(rev>0)
             val row=JSONObject().put("name",name).put("origin",target).put("kind",kind).put("secret",value).put("revision",rev)
                 .put("username",if(kind=="password") username?:old?.optString("username").orEmpty() else "")
+                .put("allow_ai_fill",allowAiFill)
             data.put(newId,row);store(data);metadata(newId,row)
         }
     }
     // The random password is generated and encrypted on-device. No plaintext receipt.
-    suspend fun localApiKey(id:String,revision:Int,site:String):String=withContext(Dispatchers.IO){
+    suspend fun localApiKey(id:String,revision:Int,site:String,requireAuto:Boolean=false):String=withContext(Dispatchers.IO){
         synchronized(lock){
             val row=get(load(),id,revision)
             require(row.getString("kind")=="api_key"&&row.getString("origin")==origin(site)){"vault_origin_mismatch"}
+            require(!requireAuto||row.optBoolean("allow_ai_fill",false)){"vault_approval_required"}
             row.getString("secret")
         }
     }

@@ -374,6 +374,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         snapshot={id:snapshot_id,url:location.href,body:document.body,until:Date.now()+60000,refs};
         const out={snapshot_id,document_id:documentId,url:location.href.slice(0,2048),url_truncated:location.href.length>2048,title:clean(document.title,200),text:parts.join("\n").slice(0,max),truncated,elements,element_scan:{scope:modal?'active_dialog':'viewport',scanned:Math.min(candidates,8000),offscreen,obscured,unknown_hit:unknownHit,limited:elementTruncated}};
         out.layout=documentLayout(modal||document.body,elements,refs,target);
+        if(stateOnly&&req.vault==="yes"&&!modal&&!modalAmbiguous)out.protected_fields=protectedFields();
         if(controlsOnly){delete out.text;delete out.truncated;}
         if(stateOnly){
             out.ready=document.readyState!=="loading";
@@ -650,7 +651,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
     }
     // A dedicated local-only login path. Generic remote fill must never gain password access.
     let loginPlan=null;
-    function loginFields(){
+    function loginFields(mode="login"){
         if(location.protocol!=="https:"||!document.body||document.readyState==="loading"||document.visibilityState!=="visible")
             throw Error("login_unavailable");
         const start=performance.now(),scan=document.createTreeWalker(document.body,NodeFilter.SHOW_ELEMENT);
@@ -659,13 +660,15 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             if(++count>8000||performance.now()-start>100)throw Error("login_unavailable");
             const el=scan.currentNode;
             if(el instanceof HTMLInputElement&&el.type==="password"&&visible(el,false)){
-                passwords.push(el);if(passwords.length>1)throw Error("login_ambiguous");
+                passwords.push(el);if(passwords.length>(mode==="register"?2:1))throw Error("login_ambiguous");
             }
         }
         const pass=passwords[0];
-        if(!pass||pass.disabled||pass.readOnly||pass.closest("[aria-disabled='true'],fieldset[disabled]")||
-            !pass.form||pass.getAttribute("autocomplete")==="new-password"||pass.value!==""||
-            hitState(pass)!=="accessible")throw Error("login_unavailable");
+        if(!pass||!pass.form||passwords.some(p=>p.disabled||p.readOnly||p.closest("[aria-disabled='true'],fieldset[disabled]")||
+            p.form!==pass.form||(mode==="register"?p.getAttribute("autocomplete")==="current-password":p.getAttribute("autocomplete")==="new-password")||
+            p.value!==""||hitState(p)!=="accessible"))throw Error("login_unavailable");
+        if(mode==="register"&&!passwords.some(p=>p.getAttribute("autocomplete")==="new-password")&&
+            !passwords.some(p=>/confirm|repeat|powtórz|potwierdź/i.test(label(p))))throw Error("login_unavailable");
         const form=pass.form;
         const action=new URL(form.action,location.href);
         if(action.origin!==location.origin||action.protocol!=="https:"||action.username||action.password||
@@ -687,16 +690,17 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             hitState(el)==="accessible");
         const explicit=users.filter(el=>["username","email"].includes(el.getAttribute("autocomplete")||""));
         const user=explicit.length===1?explicit[0]:explicit.length===0&&users.length===1?users[0]:null;
-        return {form,pass,user,action:action.href};
+        return {form,pass,passwords,user,action:action.href};
     }
     function prepareLogin(req){
         loginPlan=null;
-        const fields=loginFields();
+        const mode=req.mode==="register"?"register":"login";
+        const fields=loginFields(mode);
         if(req.origin!==location.origin||req.has_username===true&&(!fields.user||fields.user.value!==""))
             throw Error("login_unavailable");
         const id=makeId();
-        loginPlan={...fields,id,url:location.href,body:document.body,until:Date.now()+30000};
-        return {login_id:id,username_field:!!fields.user};
+        loginPlan={...fields,mode,id,url:location.href,body:document.body,until:Date.now()+30000};
+        return {login_id:id,username_field:!!fields.user,password_fields:fields.passwords.length};
     }
     function localLogin(req){
         const plan=loginPlan;loginPlan=null;
@@ -704,8 +708,10 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             Date.now()>plan.until||req.origin!==location.origin||typeof req.password!=="string"||
             !req.password||req.password.length>2048||typeof req.username!=="string"||req.username.length>254)
             throw Error("login_unavailable");
-        const fields=loginFields();
-        if(fields.form!==plan.form||fields.pass!==plan.pass||fields.user!==plan.user||fields.action!==plan.action||
+        if((req.mode==="register"?"register":"login")!==plan.mode)throw Error("login_unavailable");
+        const fields=loginFields(plan.mode);
+        const samePasswords=f=>f.passwords.length===plan.passwords.length&&f.passwords.every((p,i)=>p===plan.passwords[i]);
+        if(!samePasswords(fields)||fields.form!==plan.form||fields.pass!==plan.pass||fields.user!==plan.user||fields.action!==plan.action||
             req.username&&(!fields.user||fields.user.value!==""))throw Error("login_unavailable");
         const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set;
         // No clicks, submit, clipboard, or value echoes. Refuse a replaced form after username input.
@@ -714,18 +720,48 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             fields.user.dispatchEvent(new Event("input",{bubbles:true}));
             fields.user.dispatchEvent(new Event("change",{bubbles:true}));
         }
-        const checked=loginFields();
-        if(location.href!==plan.url||document.body!==plan.body||checked.form!==plan.form||
+        const checked=loginFields(plan.mode);
+        if(!samePasswords(checked)||location.href!==plan.url||document.body!==plan.body||checked.form!==plan.form||
             checked.pass!==plan.pass||checked.action!==plan.action||checked.user!==plan.user||
             req.username&&checked.user.value!==req.username)throw Error("login_unavailable");
-        set.call(checked.pass,req.password);
-        checked.pass.dispatchEvent(new Event("input",{bubbles:true}));
-        checked.pass.dispatchEvent(new Event("change",{bubbles:true}));
-        return {filled:checked.pass.isConnected&&checked.pass.value===req.password};
+        for(const pass of checked.passwords){
+            if(location.href!==plan.url||document.body!==plan.body||!pass.isConnected||pass.form!==plan.form||
+                new URL(plan.form.action,location.href).href!==plan.action||plan.form.method.toLowerCase()!=="post"||
+                pass.value!==""||pass.disabled||pass.readOnly||hitState(pass)!=="accessible")return {filled:false};
+            set.call(pass,req.password);
+            pass.dispatchEvent(new Event("input",{bubbles:true}));
+            pass.dispatchEvent(new Event("change",{bubbles:true}));
+        }
+        return {filled:checked.passwords.every(p=>p.isConnected&&p.value===req.password)};
     }
     // Only the locally approved private native path invokes these two commands.
-    let keyPlan=null;
-    function apiKeyField(req){
+    let keyPlan=null,keyBatch=null;
+    const apiKeyNames=el=>[label(el),el.getAttribute("name"),el.id].filter(Boolean).map(v=>clean(v,120));
+    const apiKeyDescriptor=el=>{
+        const descriptor=apiKeyNames(el).join(" ");
+        return /api[ _-]*key|(?:access|auth|api)[ _-]*token|token|secret[ _-]*key/i.test(descriptor)&&
+            !/otp|one.time|credit.card|cvv|cvc|pin.code|new-password|current-password/i.test(descriptor+" "+(el.getAttribute("autocomplete")||""));
+    };
+    function protectedFields(){
+        const fields=[],start=performance.now();let scanned=0,limited=false;
+        if(location.protocol!=="https:"||!document.body)return {fields,limited};
+        const scan=document.createTreeWalker(document.body,NodeFilter.SHOW_ELEMENT);
+        while(scan.nextNode()){
+            if(++scanned>8000||performance.now()-start>80||fields.length>=12){limited=true;break;}
+            const el=scan.currentNode;
+            if(!(el instanceof HTMLInputElement)||!["text","password","search"].includes(el.type)||!visible(el,false))continue;
+            const kind=apiKeyDescriptor(el)?"api_key":el.type==="password"?"password":null;
+            if(!kind)continue;
+            const field=apiKeyNames(el)[0]||"Password";
+            const hit=hitState(el);
+            if(el.disabled||el.readOnly||!["accessible","offscreen"].includes(hit))continue;
+            const row={kind,field,rect:layoutRect(geometry(el)),empty:el.value==="",in_viewport:hit==="accessible"};
+            if(kind==="password"&&el.getAttribute("autocomplete")==="new-password")row.purpose="registration";
+            fields.push(row);
+        }
+        return {fields,limited};
+    }
+    function apiKeyField(req,allowOffscreen=false){
         if(location.protocol!=="https:"||req.origin!==location.origin||!document.body||
             document.readyState==="loading"||document.visibilityState!=="visible"||
             typeof req.field!=="string"||!clean(req.field,120))throw Error("api_key_unavailable");
@@ -734,13 +770,10 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         while(scan.nextNode()){
             if(++count>8000||performance.now()-start>100)throw Error("api_key_unavailable");
             const el=scan.currentNode;
-            if(!(el instanceof HTMLInputElement)||!["text","password","search"].includes(el.type)||!visible(el,true))continue;
-            const names=[label(el),el.getAttribute("name"),el.id].filter(Boolean).map(v=>clean(v,120).toLowerCase());
-            if(!names.includes(name))continue;
-            const descriptor=names.join(" ");
-            if(!/api[ _-]*key|(?:access|auth|api)[ _-]*token|token|secret[ _-]*key/i.test(descriptor)||
-                /otp|one.time|credit.card|cvv|cvc|pin.code|new-password|current-password/i.test(descriptor+" "+(el.getAttribute("autocomplete")||"")))continue;
-            if(el.disabled||el.readOnly||el.closest("[aria-disabled='true'],fieldset[disabled]")||hitState(el)!=="accessible"||el.value!=="")continue;
+            if(!(el instanceof HTMLInputElement)||!["text","password","search"].includes(el.type)||!visible(el,!allowOffscreen))continue;
+            const names=apiKeyNames(el).map(v=>v.toLowerCase());
+            if(!names.includes(name)||!apiKeyDescriptor(el))continue;
+            if(el.disabled||el.readOnly||el.closest("[aria-disabled='true'],fieldset[disabled]")||!(allowOffscreen?["accessible","offscreen"].includes(hitState(el)):hitState(el)==="accessible")||el.value!=="")continue;
             if(found)throw Error("api_key_ambiguous");
             found=el;
         }
@@ -778,6 +811,47 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         target.el.dispatchEvent(new Event("input",{bubbles:true}));
         target.el.dispatchEvent(new Event("change",{bubbles:true}));
         return {filled:target.el.isConnected&&target.el.value===req.secret};
+    }
+
+    // A group is preflighted before the first write, then rechecked after
+    // each DOM event. No submission, secret values, or replay on partial fill.
+    function prepareApiKeys(req){
+        keyBatch=null;
+        const fields=req.fields;
+        if(!Array.isArray(fields)||fields.length<1||fields.length>8||
+            fields.some(f=>typeof f!=="string"||!clean(f,120))||
+            new Set(fields.map(f=>clean(f,120).toLowerCase())).size!==fields.length)throw Error("api_key_unavailable");
+        const targets=fields.map(field=>apiKeyField({...req,field},true));
+        if(new Set(targets.map(t=>t.el)).size!==targets.length)throw Error("api_key_ambiguous");
+        const id=makeId();
+        keyBatch={id,fields:[...fields],targets,body:document.body,url:location.href,until:Date.now()+15000};
+        return {key_id:id,count:targets.length};
+    }
+    function localApiKeys(req){
+        const p=keyBatch;keyBatch=null;
+        const items=req.items;
+        if(!p||p.id!==req.key_id||p.body!==document.body||p.url!==location.href||Date.now()>p.until||
+            !Array.isArray(items)||items.length!==p.fields.length||
+            items.some((x,i)=>!x||x.field!==p.fields[i]||typeof x.secret!=="string"||!x.secret||x.secret.length>2048))
+            throw Error("api_key_unavailable");
+        const same=(a,b)=>a.el===b.el&&a.form===b.form&&a.action===b.action;
+        if(items.some((x,i)=>!same(apiKeyField({...req,field:x.field},true),p.targets[i])))throw Error("api_key_unavailable");
+        const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set;
+        let count=0;
+        for(let i=0;i<items.length;i++){
+            try{
+                if(location.href!==p.url||document.body!==p.body||Date.now()>p.until)break;
+                const target=apiKeyField({...req,field:items[i].field},true);
+                if(!same(target,p.targets[i]))break;
+                set.call(target.el,items[i].secret);
+                target.el.dispatchEvent(new Event("input",{bubbles:true}));
+                target.el.dispatchEvent(new Event("change",{bubbles:true}));
+                if(!target.el.isConnected||target.el.value!==items[i].secret)break;
+                count++;
+            }catch{break;}
+        }
+        const verified=p.targets.slice(0,count).every((t,i)=>t.el.isConnected&&t.el.value===items[i].secret);
+        return {filled:count===items.length&&verified,filled_count:count};
     }
 
     // Local cosmetic selection: structural selectors, fresh document handles.
@@ -974,6 +1048,8 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         if(req.action==="picker_apply")return pickApply(req);
         if(req.action==="picker_undo")return pickUndo();
         if(req.action==="reload_guard")return reloadGuard();
+        if(req.action==="prepare_api_keys")return prepareApiKeys(req);
+        if(req.action==="local_api_keys")return localApiKeys(req);
         if(req.action==="prepare_api_key")return prepareApiKey(req);
         if(req.action==="local_api_key")return localApiKey(req);
         if(req.action==="prepare_login")return prepareLogin(req);
@@ -992,6 +1068,6 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
     });
     const ready=()=>send(JSON.stringify({tvBridgeReady:true}));
     window.addEventListener("pageshow",ready);
-    window.addEventListener("pagehide",()=>{stopReading();snapshot=null;pendingObservation=null;loginPlan=null;keyPlan=null;picker=null;});
+    window.addEventListener("pagehide",()=>{stopReading();snapshot=null;pendingObservation=null;loginPlan=null;keyPlan=null;keyBatch=null;picker=null;});
     ready();
 }

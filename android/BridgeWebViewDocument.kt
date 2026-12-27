@@ -11,7 +11,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /** Only the engine-specific transport differs. Never expose a native bridge in the page world. */
-internal class BridgeWebViewDocument(private val view: WebView) {
+internal class BridgeWebViewDocument(private val view: WebView, private val privateDocument:Boolean=false) {
     companion object {
         // UI-thread only; loaded once, and only when Chromium creates its first document adapter.
         private var documentSource: String? = null
@@ -93,9 +93,13 @@ internal class BridgeWebViewDocument(private val view: WebView) {
     }
     suspend fun request(request: JSONObject): JSONObject {
         if (!supported) return error("unsupported_engine")
-        // Credentials remain Gecko-only until the isolated WebView transport is tested on device.
-        if (request.optString("action") in setOf("prepare_api_key", "local_api_key", "prepare_login", "local_login"))
-            return error("unsupported_engine")
+        // Same mode boundary as Gecko. The adapter is available only in the
+        // isolated execution world; there is never a page-world credential fallback.
+        val action=request.optString("action")
+        val privateKeyAction=action in setOf("prepare_api_key","local_api_key","prepare_api_keys","local_api_keys")
+        if(privateDocument!=privateKeyAction)return error("document_unavailable")
+        if((privateKeyAction||action in setOf("prepare_login","local_login")) &&
+            !request.optString("expected_url").startsWith("https://",ignoreCase=true))return error("document_unavailable")
         val url = view.url ?: return error("document_unavailable")
         if (request.optString("expected_url") != url || origin(Uri.parse(url)) == null)
             return error("page_changed")

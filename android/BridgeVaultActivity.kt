@@ -41,7 +41,7 @@ class BridgeVaultActivity : BridgeLocalActivity() {
         vault=BridgeVault(this)
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(48,32,48,32)}
         panel.addView(TextView(this).apply{text="TV Bridge — Sejf";textSize=24f})
-        panel.addView(TextView(this).apply{text="Lokalny magazyn zaszyfrowany przez Android Keystore. Wypełnienie hasła wymaga potwierdzenia na telewizorze i zgodności adresu HTTPS. Klucze API pozostają dostępne tylko lokalnie. Dostęp do odblokowanego urządzenia nie jest dodatkowo chroniony PIN-em sejfu. Odinstalowanie aplikacji może oznaczać utratę zapisów."})
+        panel.addView(TextView(this).apply{text="Lokalny magazyn zaszyfrowany przez Android Keystore. Wypełnienie wymaga zgodnego adresu HTTPS. Dla wybranego wpisu możesz jednorazowo zezwolić AI na automatyczne wypełnianie bez pilota. Klucze API pozostają dostępne tylko lokalnie. Dostęp do odblokowanego urządzenia nie jest dodatkowo chroniony PIN-em sejfu. Odinstalowanie aplikacji może oznaczać utratę zapisów."})
         panel.addView(Button(this).apply{text="Dodaj pozycję";setOnClickListener{if(active)edit(null)}})
         panel.addView(Button(this).apply{text="Odśwież";setOnClickListener{refresh()}})
         rows=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -99,9 +99,18 @@ class BridgeVaultActivity : BridgeLocalActivity() {
             setSingleLine(true);isSaveEnabled=false;imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             if(android.os.Build.VERSION.SDK_INT>=26)importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        panel.addView(name);panel.addView(site);panel.addView(kind);panel.addView(username);panel.addView(secret)
+        val autoFill=android.widget.CheckBox(this).apply{
+            text="Zezwól AI na wypełnianie tego wpisu na wskazanej witrynie bez ponownego potwierdzenia"
+            isChecked=row?.optBoolean("allow_ai_fill",false)==true
+        }
+        site.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){autoFill.isChecked=false}
+            override fun afterTextChanged(s:android.text.Editable?){}
+        })
+        panel.addView(name);panel.addView(site);panel.addView(kind);panel.addView(username);panel.addView(secret);panel.addView(autoFill)
         username.isEnabled=kind.isChecked
-        kind.setOnCheckedChangeListener{_,checked->username.isEnabled=checked}
+        kind.setOnCheckedChangeListener{_,checked->username.isEnabled=checked;autoFill.isChecked=false}
         val d=AlertDialog.Builder(this).setTitle(if(row==null)"Dodaj wpis" else "Edytuj wpis")
             .setView(ScrollView(this).apply{addView(panel)})
             .setNegativeButton("Anuluj",null).setPositiveButton("Zapisz",null).create()
@@ -133,7 +142,7 @@ class BridgeVaultActivity : BridgeLocalActivity() {
             val value=secret.text.toString().takeIf{it.isNotEmpty()}
             d.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
             task=scope.launch{
-                try{vault.save(n,target,type,value,id,revision,if(type=="password")username.text.toString() else "");secret.text.clear();d.dismiss();refresh()}
+                try{vault.save(n,target,type,value,id,revision,if(type=="password")username.text.toString() else "",allowAiFill=autoFill.isChecked);secret.text.clear();d.dismiss();refresh()}
                 catch(e:CancellationException){throw e}
                 catch(_:Exception){if(active){message("Nie zapisano. Sprawdź nazwę, adres HTTPS i wartość.");d.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=true}}
             }

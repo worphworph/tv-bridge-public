@@ -7,6 +7,14 @@ def apply(root,here):
         assert s.count(old)==1,(str(p),old,s.count(old))
         p.write_text(s.replace(old,new,1))
     (base/'BrowserAiControl.kt').write_bytes((here/'BrowserAiControl.kt').read_bytes())
+    # Permit only the native protected request in a private Chromium tab,
+    # using the same isolated document adapter (not an extra WebView).
+    webview=root/'app/src/main/java/com/phlox/tvwebbrowser/webengine/webview/WebViewWebEngine.kt'
+    update(webview,'        if (tab.incognito || tab.loading || !tab.selected || com.phlox.tvwebbrowser.AppContext.kidsProfile)\n            return org.json.JSONObject().put("error", "document_unavailable")',
+        '        val privateKeyAction=request.optString("action") in setOf("prepare_api_key","local_api_key","prepare_api_keys","local_api_keys")\n        if (tab.incognito != privateKeyAction || tab.loading || !tab.selected || com.phlox.tvwebbrowser.AppContext.kidsProfile)\n            return org.json.JSONObject().put("error", "document_unavailable")')
+    update(webview,'            if (!tab.incognito && !com.phlox.tvwebbrowser.AppContext.kidsProfile &&\n                (!isolatedGenerated || com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(activityContext)?.browserAiControl == true))\n                bridgeDocumentPort = com.phlox.tvwebbrowser.activity.main.BridgeWebViewDocument(webView)',
+        '            if (!com.phlox.tvwebbrowser.AppContext.kidsProfile &&\n                ((!tab.incognito && !isolatedGenerated) || com.phlox.tvwebbrowser.activity.main.BridgeConfig.read(activityContext)?.browserAiControl == true))\n                bridgeDocumentPort = com.phlox.tvwebbrowser.activity.main.BridgeWebViewDocument(webView,tab.incognito)')
+
     controller=root/'app/src/main/java/com/phlox/tvwebbrowser/browser/BrowserController.kt'
     update(controller,'    private fun pageZoomOf(host: String): Int =','''    internal fun bridgeStoredPageZoom(tab: BrowserTab): Int? = pageHostOf(tab)?.let(::pageZoomOf)
 

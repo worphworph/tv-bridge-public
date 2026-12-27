@@ -20,7 +20,7 @@ function fixture({crossOrigin=false,method='post',extra=false,newPassword=false,
  const user=new Input('email',20,{autocomplete:'username'}),pass=new Input('password',60,{autocomplete:newPassword?'new-password':'current-password'});
  const form={action:crossOrigin?'https://other.example/login':url,method,elements:[user,pass]};
  user.form=pass.form=form;nodes.push(user,pass);
- if(extra){const p=new Input('password',90);p.form=form;nodes.push(p);form.elements.push(p);}
+ if(extra){const p=new Input('password',90,newPassword?{autocomplete:'new-password'}:{});p.form=form;nodes.push(p);form.elements.push(p);}
  if(override)form.elements.push(new Input('submit',100,{formaction:'https://other.example/login'}));
  const location={href:url,origin,protocol:'https:'},window={addEventListener(){}};window.top=window;
  const document={body:{},readyState:'complete',visibilityState:'visible',
@@ -30,7 +30,7 @@ function fixture({crossOrigin=false,method='post',extra=false,newPassword=false,
   getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'}),innerWidth:800,innerHeight:600,
   HTMLInputElement:Input,HTMLTextAreaElement:class{},HTMLSelectElement:class{},HTMLAnchorElement:class{},Event:class{},
   crypto:webcrypto,URL,communicatePort:{onMessage:{addListener(fn){listener=fn;}}},send(data){sent.push(JSON.parse(data));}});
- return {req(action,args={}){listener({tvBridgeRequest:{request_id:'r'+sent.length,action,expected_url:location.href,origin,...args}});return sent.at(-1).result;},user,pass,form,submits:()=>submits,navigate(){location.href=origin+'/different';}};
+ return {req(action,args={}){listener({tvBridgeRequest:{request_id:'r'+sent.length,action,expected_url:location.href,origin,...args}});return sent.at(-1).result;},user,pass,form,nodes,submits:()=>submits,navigate(){location.href=origin+'/different';}};
 }
 test('local login uses a single-use document-bound plan and never echoes or submits credentials',()=>{
  const f=fixture(),p=f.req('prepare_login',{has_username:true});
@@ -61,4 +61,12 @@ test('relay may request approval but cannot transmit login secrets or approve it
  assert.throws(()=>validateSteps([{action:'vault.request_login',args},{action:'page.current'}]));
  assert.throws(()=>validateSteps([{action:'page.local_login',args}]));
  assert.equal(supportedAction('vault.request_login',6),false);assert.equal(supportedAction('vault.request_login',7),true);
+});
+
+test('explicit registration mode fills two new-password fields, never submits',()=>{
+ const f=fixture({newPassword:true,extra:true}),p=f.req('prepare_login',{has_username:true,mode:'register'});
+ assert.equal(p.password_fields,2);
+ const r=f.req('local_login',{login_id:p.login_id,mode:'register',username:'dummy@example.com',password:'synthetic'});
+ assert.equal(r.filled,true);assert.equal(f.nodes[1].value,'synthetic');assert.equal(f.nodes[2].value,'synthetic');assert.equal(f.submits(),0);
+ assert.equal(fixture().req('prepare_login',{has_username:true,mode:'register'}).error,'login_unavailable');
 });

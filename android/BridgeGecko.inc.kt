@@ -32,7 +32,7 @@
     }
 
     override suspend fun bridgeDocument(request: JSONObject): JSONObject {
-        val privateKeyAction=request.optString("action") in listOf("prepare_api_key","local_api_key")
+        val privateKeyAction=request.optString("action") in listOf("prepare_api_key","local_api_key","prepare_api_keys","local_api_keys")
         if (tab.incognito != privateKeyAction || tab.loading || webView?.session != session)
             return JSONObject().put("error", "document_unavailable")
         val port = bridgePort ?: return JSONObject().put("error", "document_unavailable")

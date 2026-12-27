@@ -510,7 +510,10 @@
                     require(action in setOf("page.current","tabs.list","tabs.select","tabs.close","page.open_html",
                         "page.open","tabs.open","tabs.open_state","page.back","page.home","page.reload","page.stop","page.scroll","page.zoom","page.click_cursor",
                         "generated.info","generated.read","generated.replace","appearance.read","appearance.patch") ||
-                        (localDocument && documentAction && !snippetForm)) { "generated_page_isolated" }
+                        (localDocument && documentAction && !snippetForm) ||
+                        (localDocument && action in setOf("bookmarks.list","bookmarks.add","bookmarks.folder",
+                            "bookmarks.update","bookmarks.delete","bookmarks.batch","bookmarks.open","history.list",
+                            "history.open","history.delete","downloads.list","downloads.show"))) { "generated_page_isolated" }
                 }
                 if (a.has("document_handle")) {
                     require(action in setOf("page.locate","page.click","page.controls","page.inspect","page.form","page.fill","page.fill_snippet","page.select","page.check") && !a.has("expected_url"))
@@ -1418,14 +1421,29 @@
                     }
                     "history.list" -> {
                         val offset = a.optInt("offset", 0).coerceIn(0, 100000)
-                        val limit = a.optInt("limit", 10).coerceIn(1, 10)
-                        val rows = history.bridgePage(offset, limit+1)
+                        val limit = a.optInt("limit", 10).coerceIn(1, if (BridgeConfig.read(this@MainActivity)?.browserAiControl == true) 25 else 10)
+                        val filtered = a.has("query") || a.has("from_ms") || a.has("until_ms")
+                        if(filtered) require(BridgeConfig.read(this@MainActivity)?.browserAiControl == true) { "browser_ai_control_disabled" }
+                        val from = a.optLong("from_ms",0L)
+                        val until = a.optLong("until_ms",Long.MAX_VALUE)
+                        require(from >= 0 && until > from) { "invalid_history_range" }
+                        val rows = if(filtered) history.bridgeSearch(a.optString("query").take(300),from,until,offset,limit+1)
+                            else history.bridgePage(offset, limit+1)
                         val list = org.json.JSONArray()
-                        rows.take(limit).forEach { item ->
-                            list.put(org.json.JSONObject().put("id",item.id.toString()).put("time",item.time)
-                                .put("title",item.title.take(300)).put("url",item.url.take(2048)))
+                        for (item in rows.take(limit)) {
+                            val row=org.json.JSONObject().put("id",item.id.toString()).put("time",item.time)
+                                .put("title",item.title.take(300)).put("url",item.url.take(2048))
+                            if (list.toString().toByteArray(Charsets.UTF_8).size + row.toString().toByteArray(Charsets.UTF_8).size > 24000) break
+                            list.put(row)
                         }
-                        out.put("items",list).put("has_more",rows.size>limit)
+                        out.put("items",list).put("has_more",rows.size>list.length()).put("next_offset",offset+list.length())
+                    }
+                    "history.open" -> {
+                        require(BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
+                        val row=history.bridgeGet(a.getString("id").toLong()) ?: error("history_not_found")
+                        require(row.url == a.getString("item_url")) { "history_changed" }
+                        requireNotNull(openInNewTab(checkUrl(row.url),controller.tabsStates.size))
+                        out.put("state","navigation_requested")
                     }
                     "history.delete" -> {
                         val row = history.bridgeGet(a.getString("id").toLong()) ?: error("history_not_found")
@@ -1732,10 +1750,14 @@
                             else if (a.has("folder_id")) favorites.children(folder(a.getString("folder_id").toLong()))
                             else favorites.all()
                         val offset = a.optInt("offset", 0).coerceAtLeast(0)
-                        val limit = a.optInt("limit", 10).coerceIn(1, 10)
+                        val limit = a.optInt("limit", 10).coerceIn(1, if (BridgeConfig.read(this@MainActivity)?.browserAiControl == true) 50 else 10)
                         val list = org.json.JSONArray()
-                        items.drop(offset).take(limit).forEach { list.put(bookmark(it)) }
-                        out.put("items", list).put("total", items.size)
+                        for(item in items.drop(offset).take(limit)) {
+                            val row=bookmark(item)
+                            if(list.toString().toByteArray(Charsets.UTF_8).size + row.toString().toByteArray(Charsets.UTF_8).size > 24000)break
+                            list.put(row)
+                        }
+                        out.put("items", list).put("total", items.size).put("next_offset",offset+list.length())
                     }
                     "bookmarks.add", "bookmarks.folder" -> {
                         val dest = folder(a.optString("folder_id", "0").toLong())
@@ -1763,6 +1785,59 @@
                             require(favorites.moveTo(item, folder(a.getString("folder_id").toLong()))) { "invalid_folder_move" }
                         } else favorites.save(item)
                         out.put("item", bookmark(item))
+                    }
+                    "bookmarks.batch" -> {
+                        require(steps.length()==1 && BridgeConfig.read(this@MainActivity)?.browserAiControl == true)
+                        val mode=a.getString("mode")
+                        require(mode in setOf("move","delete"))
+                        val items=a.getJSONArray("items")
+                        require(items.length() in 1..25 && (mode=="move") == a.has("folder_id"))
+                        val destination=if(mode=="move") folder(a.getString("folder_id").toLong()) else null
+                        val plan=ArrayList<Triple<com.phlox.tvwebbrowser.model.FavoriteItem,String,Long>>()
+                        val ids=HashSet<Long>()
+                        for(n in 0 until items.length()) {
+                            val obj=items.getJSONObject(n)
+                            require(obj.keys().asSequence().toSet()==setOf("id","expected_title","expected_folder_id"))
+                            val id=obj.getString("id").toLong()
+                            require(ids.add(id))
+                            val item=favorites.get(id) ?: error("bookmark_not_found")
+                            val title=obj.getString("expected_title")
+                            val parent=obj.getString("expected_folder_id").toLong()
+                            require(item.title.orEmpty()==title && favorites.folderOf(item)==parent) { "bookmark_changed" }
+                            if(mode=="delete")require(!item.isFolder || favorites.children(item.id).isEmpty()) { "folder_not_empty" }
+                            if(mode=="move" && item.isFolder) {
+                                require(destination!=com.phlox.tvwebbrowser.data.FavoritesRepository.HOME_PAGE)
+                                var ancestor=requireNotNull(destination)
+                                val visited=HashSet<Long>()
+                                while(ancestor!=com.phlox.tvwebbrowser.data.FavoritesRepository.ROOT && ancestor!=com.phlox.tvwebbrowser.data.FavoritesRepository.HOME_PAGE) {
+                                    require(ancestor!=item.id && visited.add(ancestor)) { "invalid_folder_move" }
+                                    ancestor=favorites.folderOf(favorites.get(ancestor) ?: error("folder_not_found"))
+                                }
+                            }
+                            plan+=Triple(item,title,parent)
+                        }
+                        val applied=org.json.JSONArray()
+                        out.put("applied",applied)
+                        for((item,title,parent) in plan) {
+                            val live=favorites.get(item.id)
+                            if(live==null||live.title.orEmpty()!=title||favorites.folderOf(live)!=parent||
+                                mode=="delete"&&live.isFolder&&favorites.children(live.id).isNotEmpty()) {
+                                out.put("state","rejected").put("error","bookmark_changed"); break
+                            }
+                            try {
+                                if(mode=="move"){
+                                    if(!favorites.moveTo(live,requireNotNull(destination))) {
+                                        out.put("state","rejected").put("error","invalid_folder_move"); break
+                                    }
+                                    require(favorites.get(live.id)?.let { favorites.folderOf(it)==destination }==true)
+                                } else {
+                                    favorites.delete(live)
+                                    require(favorites.get(live.id)==null)
+                                }
+                                applied.put(live.id.toString())
+                            } catch(e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { out.put("state","rejected").put("error","bookmark_write_unconfirmed"); break }
+                        }
                     }
                     "bookmarks.delete" -> {
                         val item = favorites.get(a.getString("id").toLong()) ?: error("bookmark_not_found")

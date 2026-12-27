@@ -370,9 +370,13 @@ hd = replace(history_dao.read_text(), 'interface HistoryDao {', '''interface His
     suspend fun bridgePage(offset: Int, limit: Int): List<HistoryItem>
     @Query("SELECT * FROM history WHERE id = :id")
     suspend fun bridgeGet(id: Long): HistoryItem?
+    @Query("SELECT * FROM history WHERE time >= :from AND time < :until AND (:query = '' OR instr(lower(title), lower(:query)) > 0 OR instr(lower(url), lower(:query)) > 0) ORDER BY time DESC, id DESC LIMIT :limit OFFSET :offset")
+    suspend fun bridgeSearch(query: String, from: Long, until: Long, offset: Int, limit: Int): List<HistoryItem>
 ''')
 hr = replace(history_repo.read_text(), '    suspend fun last(limit: Int)', '''    suspend fun bridgePage(offset: Int, limit: Int) = dao.bridgePage(offset, limit)
     suspend fun bridgeGet(id: Long) = dao.bridgeGet(id)
+    suspend fun bridgeSearch(query: String, from: Long, until: Long, offset: Int, limit: Int) =
+        dao.bridgeSearch(query, from, until, offset, limit)
     suspend fun last(limit: Int)''')
 dd = replace(download_dao.read_text(), 'interface DownloadDao {', '''interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE kids = 0 ORDER BY time DESC, id DESC LIMIT :limit OFFSET :offset")

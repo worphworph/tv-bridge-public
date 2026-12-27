@@ -32,3 +32,15 @@ test('receipts match exact planned results; no secret fields or fake completion'
  assert.equal(validProtocol15Receipt(read,rr),true);
  rr.results[0].groups[0].rows[0].value='secret';assert.equal(validProtocol15Receipt(read,rr),false);
 });
+test('history query and bookmark group are gated and bounded',()=>{
+ const h={action:'history.list',args:{query:'film',from_ms:100,until_ms:200}};
+ assert.equal(supportedStep(h,17),false);assert.equal(supportedStep(h,18),true);
+ assert.deepEqual(validateSteps([h]),[h]);
+ assert.throws(()=>validateSteps([{...h,args:{from_ms:200,until_ms:100}}]));
+ const item={id:'5',expected_title:'Film',expected_folder_id:'3'};
+ const b={action:'bookmarks.batch',args:{mode:'move',folder_id:'6',items:[item,{...item,id:'7'}]}};
+ assert.equal(supportedStep(b,17),false);assert.equal(supportedStep(b,18),true);
+ assert.deepEqual(validateSteps([b]),[b]);
+ assert.throws(()=>validateSteps([{...b,args:{...b.args,items:[item,item]}}]));
+ assert.throws(()=>validateSteps([{...b,args:{mode:'delete',folder_id:'6',items:[item]}}]));
+});

@@ -14,14 +14,22 @@ class CursorLifecycleTests(unittest.TestCase):
         self.assertEqual(source.count('removeOnGlobalFocusChangeListener(bridgeHomePageFocus)'),1)
         self.assertIn('controller.currentTab.value === tab && view.hasFocus() && bridgeHomeCursorGate.waiting()',source)
 
-    def test_home_hover_reenters_after_focus_loss_and_menu_transition(self):
+    def test_home_logical_highlight_reenters_after_focus_loss_and_menu_transition(self):
         source=(Path(__file__).resolve().parents[1]/'android/v59/home_focus.py').read_text()
         self.assertIn('fun resetHomeLogicalHoverStream()',source)
         self.assertIn('hoveredChild = null',source)
         self.assertIn('if (!hasWindowFocus && homeLogicalOwnerActive) resetHomeLogicalHoverStream()',source)
-        self.assertIn('if (restartHover || !layout.homeLogicalHover) layout.resetHomeLogicalHoverStream()',source)
-        self.assertIn('restartHover=action==0||action==6||action==7',source)
-        self.assertIn('session.engine.showHomeLogicalFocus(homeTargetRect(target))',source)
+        self.assertIn('layout.resetHomeLogicalHoverStream()',source)
+        self.assertIn('paintHomeLogicalFocus(targetId)',source)
+        self.assertIn('paintHomeLogicalFocus(0)',source)
+        self.assertIn('session.engine.showHomeLogicalFocus(target.id)',source)
+        self.assertIn('clearHomeLogicalFocus(preserveForChrome=true)',source)
+        self.assertIn('homeChromeReturnTarget=homeGeometryTargetId',source)
+        self.assertIn('homeGeometryTargetId=homeChromeReturnTarget',source)
+        self.assertNotIn('session.engine.showHomeLogicalFocus(homeTargetRect(target))',source)
+        js=(Path(__file__).resolve().parents[1]/'android/v59/home_focus.js').read_text()
+        self.assertIn("s.painted.removeAttribute('data-tvbridge-home-selected')",js)
+        self.assertIn("node.setAttribute('data-tvbridge-home-selected','')",js)
 
     def test_cover_resets_only_entering_hidden_and_preserves_motion(self):
         src='''    fun cancelActiveGestures() {

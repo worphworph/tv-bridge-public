@@ -1,6 +1,7 @@
 package com.phlox.tvwebbrowser.webengine.webview
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.webkit.WebView
 import com.phlox.tvwebbrowser.AppContext
 import java.net.IDN
@@ -40,9 +41,10 @@ object BridgeThirdPartyCookies {
             Choice.BLOCK -> false
         }
     fun global(context: Context) = prefs(context).getBoolean(GLOBAL, false)
-    fun choice(context: Context, host: String?): Choice {
+    fun choice(context: Context, host: String?): Choice = readChoice(prefs(context), host)
+    fun readChoice(preferences: SharedPreferences, host: String?): Choice {
         val key = hostKey(host) ?: return Choice.INHERIT
-        return runCatching { Choice.valueOf(prefs(context).getString("site:" + key, Choice.INHERIT.name)!!) }
+        return runCatching { Choice.valueOf(preferences.getString("site:" + key, Choice.INHERIT.name)!!) }
             .getOrDefault(Choice.INHERIT)
     }
     fun setGlobal(context: Context, allow: Boolean) {
@@ -50,14 +52,19 @@ object BridgeThirdPartyCookies {
         prefs(context).edit().putBoolean(GLOBAL, allow).apply()
         refresh()
     }
-    fun setChoice(context: Context, host: String, choice: Choice) {
-        if (privateMode()) return
-        val key = hostKey(host) ?: return
-        val editor = prefs(context).edit()
+    fun writeChoice(preferences: SharedPreferences, host: String, choice: Choice): Boolean {
+        val key = hostKey(host) ?: return false
+        val editor = preferences.edit()
         if (choice == Choice.INHERIT) editor.remove("site:" + key)
         else editor.putString("site:" + key, choice.name)
-        editor.apply()
+        editor.apply() // changes are visible in memory before returning
+        return readChoice(preferences, key) == choice
+    }
+    fun setChoice(context: Context, host: String, choice: Choice): Boolean {
+        if (privateMode()) return false
+        if (!writeChoice(prefs(context), host, choice)) return false
         refresh()
+        return true
     }
     fun bind(view: WebView, profile: String?, isolated: Boolean) {
         views[view] = Bound(profile, isolated || profile != null)

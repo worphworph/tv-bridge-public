@@ -74,13 +74,21 @@ def apply(root, here):
         BridgeAdaptiveMenus.setVisibility(vb.vThirdPartyCookiesSeparator, vb.llThirdPartyCookies.visibility)
         val choice = cookies.choice(context, state.host)
         val effective = cookies.effective(cookies.global(context), choice, privateMode, showCookies)
-        vb.tvThirdPartyCookiesValue.setText(if (effective) R.string.bridge_cookies_allow else R.string.bridge_cookies_block)
-        vb.tvThirdPartyCookiesCaption.setText(when {
-            !supported -> R.string.bridge_cookies_unsupported
-            privateMode -> R.string.bridge_cookies_private
-            choice == com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice.INHERIT -> R.string.bridge_cookies_inherit
-            else -> R.string.site_view_of_site
-        })
+        val policyText = if (effective) R.string.bridge_cookies_allow else R.string.bridge_cookies_block
+        val selectedText = when {
+            privateMode -> R.string.bridge_cookies_block
+            choice == com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice.INHERIT -> R.string.bridge_cookies_global_value
+            choice == com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice.ALLOW -> R.string.bridge_cookies_allow
+            else -> R.string.bridge_cookies_block
+        }
+        vb.tvThirdPartyCookiesValue.setText(selectedText)
+        vb.tvThirdPartyCookiesCaption.text = when {
+            !supported -> context.getString(R.string.bridge_cookies_unsupported)
+            privateMode -> context.getString(R.string.bridge_cookies_private)
+            choice == com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice.INHERIT ->
+                context.getString(R.string.bridge_cookies_inherited_effect, context.getString(policyText))
+            else -> context.getString(R.string.site_view_of_site)
+        }
         if (!supported) vb.tvThirdPartyCookiesValue.text = "—"
         vb.llThirdPartyCookies.isEnabled = supported && !privateMode
         vb.llThirdPartyCookies.isFocusable = supported && !privateMode
@@ -101,17 +109,19 @@ def apply(root, here):
                 .map { activity.getString(it) }.toTypedArray()
             AlertDialog.Builder(activity).setTitle(R.string.bridge_third_party_cookies)
                 .setSingleChoiceItems(labels, cookies.choice(activity, site).ordinal) { dialog, index ->
-                    if (controller.currentTabState.value.host == site && !cookies.privateMode()) {
-                        cookies.setChoice(activity, site, choices[index])
-                        vb.vSitePanel.render(controller.currentTabState.value)
+                    val current = controller.currentTabState.value
+                    if (cookies.hostKey(current.host) == cookies.hostKey(site) && !cookies.privateMode() &&
+                        cookies.setChoice(activity, site, choices[index])) {
+                        vb.vSitePanel.render(current)
                         controller.reload()
-                    }
+                    } else android.widget.Toast.makeText(activity, R.string.bridge_cookies_save_failed,
+                        android.widget.Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
                 }.show()
         }''')
     for locale, strings in {
-      'values': {'bridge_third_party_cookies':'Third-party cookies','bridge_cookies_section':'Cookies','bridge_cookies_global_summary':'Allow third-party cookies in normal browsing. Individual sites can override this.','bridge_cookies_private':'Blocked in private profiles','bridge_cookies_unsupported':'Not supported by this engine','bridge_cookies_inherit':'Use global setting','bridge_cookies_allow':'Allow','bridge_cookies_block':'Block'},
-      'values-pl': {'bridge_third_party_cookies':'Ciasteczka stron trzecich','bridge_cookies_section':'Ciasteczka','bridge_cookies_global_summary':'Zezwalaj na ciasteczka stron trzecich w zwykłym trybie. Witryna może mieć własne ustawienie.','bridge_cookies_private':'Zablokowane w trybie prywatnym','bridge_cookies_unsupported':'Silnik nie obsługuje tej opcji','bridge_cookies_inherit':'Ustawienie globalne','bridge_cookies_allow':'Zezwalaj','bridge_cookies_block':'Blokuj'}
+      'values': {'bridge_third_party_cookies':'Third-party cookies','bridge_cookies_section':'Cookies','bridge_cookies_global_summary':'Allow third-party cookies in normal browsing. Individual sites can override this.','bridge_cookies_private':'Blocked in private profiles','bridge_cookies_unsupported':'Not supported by this engine','bridge_cookies_inherit':'Use global setting','bridge_cookies_global_value':'Global','bridge_cookies_inherited_effect':'Global: %1$s','bridge_cookies_save_failed':'Could not save the site setting','bridge_cookies_allow':'Allow','bridge_cookies_block':'Block'},
+      'values-pl': {'bridge_third_party_cookies':'Ciasteczka stron trzecich','bridge_cookies_section':'Ciasteczka','bridge_cookies_global_summary':'Zezwalaj na ciasteczka stron trzecich w zwykłym trybie. Witryna może mieć własne ustawienie.','bridge_cookies_private':'Zablokowane w trybie prywatnym','bridge_cookies_unsupported':'Silnik nie obsługuje tej opcji','bridge_cookies_inherit':'Ustawienie globalne','bridge_cookies_global_value':'Globalne','bridge_cookies_inherited_effect':'Globalnie: %1$s','bridge_cookies_save_failed':'Nie udało się zapisać ustawienia witryny','bridge_cookies_allow':'Zezwalaj','bridge_cookies_block':'Blokuj'}
     }.items():
         path=app/'res'/locale/'strings.xml'
         extra=''.join('    <string name="'+k+'">'+v+'</string>\n' for k,v in strings.items())

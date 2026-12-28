@@ -176,12 +176,12 @@
     }
     private val bridgeHoverOpen = Runnable {
         bridgeHoverPending = false
-        // Recheck the approach zone and page at execution. A quick release of Right
-        // after entering the zone is fine; dragging or scrolling never arms it.
+        // A swept crossing may end beyond the narrow band on a fast cursor step.
+        // The observed crossing is authoritative; recheck availability, not the endpoint.
         val pointer = bridgeDrawerPointer()
         val region = bridgeDrawer?.edgeRegion()
         if (bridgeEdgeGate.latched && pointer != null && region != null &&
-            region.approach(pointer.first, pointer.second) && bridgeDrawer?.opened != true) {
+            bridgeDrawer?.opened != true) {
             bridgeOpenDrawer()
         }
     }
@@ -196,6 +196,7 @@
         val drawer = bridgeDrawer ?: return false
         if (drawer.opened || bridgeDrawerBlocked() || bridgeEdgeKey != null) {
             bridgeCancelHover()
+            bridgeEdgeGate.forgetPosition()
             drawer.edgeHover(false)
             return false
         }
@@ -203,13 +204,13 @@
         val region = drawer.edgeRegion()
         if (pointer == null || region == null) {
             bridgeCancelHover()
+            bridgeEdgeGate.forgetPosition()
             drawer.edgeHover(false)
             return false
         }
         val (x, y) = pointer
         drawer.edgeHover(region.hit(x, y))
         if (!region.approach(x, y)) {
-            bridgeCancelHover()
             drawer.highlightOffer(bridgeDrawerOffered && bridgeDrawerAuto())
         }
         val intent = currentEngine?.virtualCursor?.getCursorDrawerDelegate()?.bridgeDrawerApproachIntent() == true

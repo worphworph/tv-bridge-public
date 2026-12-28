@@ -32,35 +32,77 @@ internal class BridgeDrawerAutoGate {
     }
 }
 
-/** The visual tab, its deliberate hover approach, and wider release hysteresis are distinct. */
+/** The visual tab, its tight approach bands and release hysteresis are distinct. */
 internal data class BridgeDrawerEdgeRegion(
     val left: Float, val top: Float, val width: Float, val height: Float,
-    val approachWidth: Float, val hitSlop: Float, val releaseSlop: Float
+    val approachWidth: Float, val approachHeight: Float, val hitSlop: Float, val releaseSlop: Float
 ) {
-    fun hit(x: Float, y: Float): Boolean = x >= left - hitSlop && x < left + width + hitSlop &&
-        y >= top - hitSlop && y < top + height + hitSlop
-    fun approach(x: Float, y: Float): Boolean = x >= left - approachWidth && x < left + width + hitSlop &&
-        y >= top - hitSlop && y < top + height + hitSlop
+    private val right get() = left + width
+    private val bottom get() = top + height
+    fun hit(x: Float, y: Float): Boolean = x >= left - hitSlop && x < right + hitSlop &&
+        y >= top - hitSlop && y < bottom + hitSlop
+    fun approach(x: Float, y: Float): Boolean =
+        (x >= left - approachWidth && x <= right + hitSlop &&
+            y >= top - hitSlop && y <= bottom + hitSlop) ||
+        (x >= left - hitSlop && x <= right + hitSlop &&
+            y >= top - approachHeight && y <= bottom + approachHeight)
     fun held(x: Float, y: Float): Boolean =
-        x >= left - approachWidth - releaseSlop && x < left + width + hitSlop + releaseSlop &&
-        y >= top - hitSlop - releaseSlop && y < top + height + hitSlop + releaseSlop
+        x >= left - approachWidth - releaseSlop && x <= right + hitSlop + releaseSlop &&
+        y >= top - approachHeight - releaseSlop && y <= bottom + approachHeight + releaseSlop
+
+    // Slab intersection of the actual cursor movement, not a large speculative hover band.
+    private fun crosses(x0: Float, y0: Float, x1: Float, y1: Float,
+                        l: Float, t: Float, r: Float, b: Float): Boolean {
+        var enter = 0f
+        var exit = 1f
+        fun clip(start: Float, end: Float, lo: Float, hi: Float): Boolean {
+            val delta = end - start
+            if (delta == 0f) return start in lo..hi
+            val a = (lo - start) / delta
+            val z = (hi - start) / delta
+            enter = maxOf(enter, minOf(a, z))
+            exit = minOf(exit, maxOf(a, z))
+            return enter <= exit
+        }
+        return clip(x0, x1, l, r) && clip(y0, y1, t, b)
+    }
+
+    fun entered(x0: Float, y0: Float, x1: Float, y1: Float): Boolean {
+        // Horizontal approach must head into the tab; vertical approach uses the
+        // actual tab column, so ordinary scrolling a little farther left cannot open it.
+        val horizontal = (x0 < left && x1 > x0 || x0 > right && x1 < x0) &&
+            crosses(x0, y0, x1, y1, left - approachWidth, top - hitSlop, right + hitSlop, bottom + hitSlop)
+        val vertical = (y0 < top && y1 > y0 || y0 > bottom && y1 < y0) &&
+            crosses(x0, y0, x1, y1, left - hitSlop, top - approachHeight, right + hitSlop, bottom + approachHeight)
+        return horizontal || vertical
+    }
 }
 
-/** Hover can fire once, only while intentionally moving toward the right-hand tab. */
+/** Observe real cursor travel from any side; one opening until the pointer leaves the hysteresis zone. */
 internal class BridgeDrawerEdgeGate {
     var latched = false
         private set
-    fun observe(region: BridgeDrawerEdgeRegion, x: Float, y: Float, approachingRight: Boolean): Boolean {
-        if (!region.held(x, y)) {
-            latched = false
+    private var lastRegion: BridgeDrawerEdgeRegion? = null
+    private var lastX = 0f
+    private var lastY = 0f
+    fun observe(region: BridgeDrawerEdgeRegion, x: Float, y: Float, moving: Boolean): Boolean {
+        val previous = lastRegion
+        val x0 = lastX
+        val y0 = lastY
+        lastRegion = region
+        lastX = x
+        lastY = y
+        if (latched) {
+            if (!region.held(x, y)) latched = false
             return false
         }
-        if (latched || !approachingRight || !region.approach(x, y)) return false
+        if (!moving || previous != region || !region.entered(x0, y0, x, y)) return false
         latched = true
         return true
     }
-    fun latch() { latched = true }
-    fun reset() { latched = false }
+    fun forgetPosition() { lastRegion = null }
+    fun latch() { latched = true; forgetPosition() }
+    fun reset() { latched = false; forgetPosition() }
 }
 
 /** Additional list, independent of the original toolbar Videos panel. */
@@ -386,10 +428,9 @@ internal class BridgeVideoDrawer(
         if (!edgeTab.isShown || edgeTab.width <= 0 || edgeTab.height <= 0) return null
         val loc = IntArray(2)
         edgeTab.getLocationOnScreen(loc)
-        // A bounded approach band starts several cursor steps before the physical tab.
-        val approach = minOf(dp(112).toFloat(), root.width * .14f)
+        // Tight approach bands; actual cursor travel is swept between frames.
         return BridgeDrawerEdgeRegion(loc[0].toFloat(), loc[1].toFloat(),
-            edgeTab.width.toFloat(), edgeTab.height.toFloat(), approach, dp(6).toFloat(), dp(14).toFloat())
+            edgeTab.width.toFloat(), edgeTab.height.toFloat(), dp(26).toFloat(), dp(16).toFloat(), dp(6).toFloat(), dp(14).toFloat())
     }
     fun atEdge(x: Float, y: Float): Boolean = edgeRegion()?.hit(x, y) == true
     // Automatic opening changes only the opacity of this native overlay; no WebView motion or focus transfer.

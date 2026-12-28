@@ -105,4 +105,52 @@ class BridgeCookieChoiceUiTest {
         saved(BridgeThirdPartyCookies.Choice.ALLOW,false)
         assertEquals(activity.getString(R.string.bridge_cookies_block),value.text.toString())
     }
+
+    @Test fun differentSitesKeepIndependentVisibleChoicesWhenGlobalChanges() {
+        val activity=Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setTheme(R.style.AppTheme)
+        val panel=SiteSettingsView(activity)
+        activity.setContentView(panel)
+        val prefs=activity.getSharedPreferences("cookie-ui-two-sites",Context.MODE_PRIVATE)
+        prefs.edit().clear().putBoolean("global",false).apply()
+        val row=panel.findViewById<View>(R.id.llThirdPartyCookies)
+        val value=panel.findViewById<TextView>(R.id.tvThirdPartyCookiesValue)
+        val caption=panel.findViewById<TextView>(R.id.tvThirdPartyCookiesCaption)
+        lateinit var dialog:AlertDialog
+        fun render(host:String) = panel.renderCookieMode(host,true,false,prefs.getBoolean("global",false),cookies.readChoice(prefs,host))
+        panel.callback=object:SiteSettingsView.Callback{
+            override fun toggleAdBlock(){}
+            override fun choosePopupBlockLevel(){}
+            override fun chooseSiteView(){}
+            override fun clearSiteData(){}
+            override fun chooseThirdPartyCookies(host:String,onSaved:(BridgeThirdPartyCookies.Choice,Boolean)->Unit) {
+                dialog=BridgeCookieChoiceDialog.show(activity,cookies.readChoice(prefs,host)){selected ->
+                    assertTrue(cookies.writeChoice(prefs,host,selected))
+                    onSaved(cookies.readChoice(prefs,host),prefs.getBoolean("global",false))
+                }
+            }
+        }
+        fun click(index:Int){
+            assertTrue(row.performClick())
+            val list=dialog.listView!!
+            assertTrue(list.performItemClick(list.getChildAt(index),index,list.adapter.getItemId(index)))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        render("first.example");click(1)
+        assertEquals(activity.getString(R.string.bridge_cookies_allow),value.text.toString())
+        render("second.example");click(2)
+        assertEquals(activity.getString(R.string.bridge_cookies_block),value.text.toString())
+        render("first.example")
+        assertEquals(activity.getString(R.string.bridge_cookies_allow),value.text.toString())
+        click(0)
+        assertEquals(activity.getString(R.string.bridge_cookies_global_value),value.text.toString())
+        prefs.edit().putBoolean("global",true).apply()
+        render("first.example")
+        assertEquals(activity.getString(R.string.bridge_cookies_global_value),value.text.toString())
+        assertEquals(activity.getString(R.string.bridge_cookies_inherited_effect,activity.getString(R.string.bridge_cookies_allow)),caption.text.toString())
+        render("second.example")
+        assertEquals(activity.getString(R.string.bridge_cookies_block),value.text.toString())
+        assertEquals(BridgeThirdPartyCookies.Choice.INHERIT,cookies.readChoice(prefs,"first.example"))
+        assertEquals(BridgeThirdPartyCookies.Choice.BLOCK,cookies.readChoice(prefs,"second.example"))
+    }
 }

@@ -43,11 +43,14 @@ class BridgeCookieChoiceUiTest {
             override fun choosePopupBlockLevel(){}
             override fun chooseSiteView(){}
             override fun clearSiteData(){}
-            override fun chooseThirdPartyCookies(){
-                dialog=BridgeCookieChoiceDialog.show(activity,cookies.readChoice(prefs,host)){selected ->
-                    assertTrue(cookies.writeChoice(prefs,host,selected))
+            override fun chooseThirdPartyCookies(target: String, onSaved: (BridgeThirdPartyCookies.Choice, Boolean) -> Unit){
+                assertEquals(host,target)
+                dialog=BridgeCookieChoiceDialog.show(activity,cookies.readChoice(prefs,target)){selected ->
+                    assertTrue(cookies.writeChoice(prefs,target,selected))
                     applied++
-                    render()
+                    // This is the same originating-view callback as production,
+                    // not an artificial call to render() on a separately held panel.
+                    onSaved(cookies.readChoice(prefs,target),prefs.getBoolean("global",false))
                 }
             }
         }
@@ -77,5 +80,29 @@ class BridgeCookieChoiceUiTest {
             row.performClick();dialog.dismiss();shadowOf(Looper.getMainLooper()).idle()
             assertEquals(before,applied)
         }
+    }
+
+    @Test fun delayedSaveCannotOverwriteAViewAlreadyReboundToAnotherHost() {
+        val activity=Robolectric.buildActivity(Activity::class.java).setup().get()
+        activity.setTheme(R.style.AppTheme)
+        val panel=SiteSettingsView(activity)
+        activity.setContentView(panel)
+        val row=panel.findViewById<View>(R.id.llThirdPartyCookies)
+        val value=panel.findViewById<TextView>(R.id.tvThirdPartyCookiesValue)
+        lateinit var saved:(BridgeThirdPartyCookies.Choice,Boolean)->Unit
+        panel.callback=object:SiteSettingsView.Callback{
+            override fun toggleAdBlock(){}
+            override fun choosePopupBlockLevel(){}
+            override fun chooseSiteView(){}
+            override fun clearSiteData(){}
+            override fun chooseThirdPartyCookies(host:String,onSaved:(BridgeThirdPartyCookies.Choice,Boolean)->Unit){
+                assertEquals("first.example",host);saved=onSaved
+            }
+        }
+        panel.renderCookieMode("first.example",true,false,false,BridgeThirdPartyCookies.Choice.INHERIT)
+        assertTrue(row.performClick())
+        panel.renderCookieMode("other.example",true,false,false,BridgeThirdPartyCookies.Choice.BLOCK)
+        saved(BridgeThirdPartyCookies.Choice.ALLOW,false)
+        assertEquals(activity.getString(R.string.bridge_cookies_block),value.text.toString())
     }
 }

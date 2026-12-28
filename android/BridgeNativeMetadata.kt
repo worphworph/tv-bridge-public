@@ -15,7 +15,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
-import java.io.EOFException
+import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -42,6 +42,9 @@ object BridgeNativeMetadata {
     private const val TIMEOUT = 8500L
     const val MAX_REDIRECTS = 3
     const val MAX_REQUESTS = 2 + MAX_REDIRECTS
+    const val MAX_HEADER_BYTES = 64 * 1024
+    const val MAX_HEADER_LINE = 16 * 1024
+    const val MAX_LOCATION = 8192
     data class Target(val host: String, val path: String, val uri: URI) {
         val secure get() = uri.scheme == "https"
         val port get() = if(secure)443 else 80
@@ -84,6 +87,76 @@ object BridgeNativeMetadata {
         val length=(end-off+1).toInt()
         if(headers["content-length"]?.toLongOrNull()!=length.toLong()) return null
         return length to total
+    }
+
+    fun requestBytes(target:Target,start:Long):ByteArray {
+        require(start>=0 && start<=Long.MAX_VALUE-LIMIT)
+        return ("GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nRange: bytes="+start+"-"+(start+LIMIT-1)+"\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+    }
+
+    data class ResponseHead(val status:Int,val headers:Map<String,String>)
+    /**
+     * Parse only the bounded HTTP/1 header section. Ignore unrelated values
+     * (including Set-Cookie), retain only required range/redirect fields,
+     * and emit fixed diagnostic tokens, never actual header text.
+     */
+    fun readHead(input:InputStream,beforeRead:()->Unit={}):ResponseHead {
+        var total=0
+        fun line():String {
+            val out=ByteArrayOutputStream()
+            while(true){
+                if(total%256==0)beforeRead()
+                val c=input.read()
+                if(c<0)refuse("header_eof")
+                if(++total>MAX_HEADER_BYTES)refuse("header_total_limit")
+                if(c==10)break
+                if(out.size()>=MAX_HEADER_LINE)refuse("header_line_limit")
+                out.write(c)
+            }
+            val value=out.toString("ISO-8859-1")
+            if(!value.endsWith("\r"))refuse("header_crlf")
+            val text=value.dropLast(1)
+            if(text.any{(it.code<32 && it.code!=9) || it.code==127})refuse("header_control")
+            return text
+        }
+        val status=Regex("HTTP/1\\.[01] (\\d{3})(?: .*)?").matchEntire(line())
+            ?.groupValues?.get(1)?.toInt()?:refuse("http_status")
+        val headers=HashMap<String,String>()
+        val retained=setOf("location","content-range","content-length","content-encoding","transfer-encoding")
+        fun length(value:String):String {
+            val parts=value.split(',').map{it.trim()}
+            if(parts.isEmpty() || parts.any{!it.matches(Regex("[0-9]+"))})refuse("header_invalid_length")
+            val parsed=parts.map{it.toLongOrNull()?:refuse("header_invalid_length")}
+            if(parsed.any{it!=parsed.first()})refuse("header_conflicting_length")
+            return parsed.first().toString()
+        }
+        while(true){
+            val text=line()
+            if(text.isEmpty())break
+            val colon=text.indexOf(':')
+            if(colon<=0)refuse("header_name")
+            val name=text.substring(0,colon)
+            if(name.any{it !in 'a'..'z' && it !in 'A'..'Z' && it !in '0'..'9' && it !in "!#$%&'*+-.^_`|~"})
+                refuse("header_name")
+            val key=name.lowercase(Locale.ROOT)
+            if(key !in retained)continue
+            val value=text.substring(colon+1).trim(' ','\t')
+            if(key=="content-length"){
+                val normal=length(value)
+                val previous=headers[key]
+                if(previous!=null && previous!=normal)refuse("header_conflicting_length")
+                headers[key]=normal
+            }else{
+                if(key=="location" && value.length>MAX_LOCATION)refuse("header_location_limit")
+                if(headers.put(key,value)!=null)refuse(when(key){
+                    "location" -> "header_duplicate_location"
+                    "content-range" -> "header_duplicate_range"
+                    "content-encoding" -> "header_duplicate_encoding"
+                    else -> "header_duplicate_transfer"
+                })
+            }
+        }
+        return ResponseHead(status,headers)
     }
 
     private data class Box(val type: Int,val start: Int,val data: Int,val end: Long)
@@ -166,7 +239,7 @@ object BridgeNativeMetadata {
         return null
     }
     fun redirected(current:Target,location:String):Target? = runCatching {
-        if(location.length>8192 || location.any{it.code !in 33..126})return null
+        if(location.length>MAX_LOCATION || location.any{it.code !in 33..126})return null
         val resolved=if(location.startsWith('?')) current.uri.scheme+"://"+current.uri.rawAuthority+
             current.uri.rawPath.orEmpty().ifEmpty{"/"}+location else current.uri.resolve(URI(location)).toString()
         val next=target(resolved)?:return null
@@ -277,35 +350,11 @@ object BridgeNativeMetadata {
                     tls.sslParameters=params
                     tls.soTimeout=remaining();tls.startHandshake()
                 }
-                val request="GET "+target.path+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nRange: bytes="+start+"-"+(start+LIMIT-1)+"\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
-                sock.getOutputStream().apply{write(request.toByteArray(Charsets.US_ASCII));flush()}
+                sock.getOutputStream().apply{write(requestBytes(target,start));flush()}
                 val input=BufferedInputStream(sock.getInputStream())
-                var headerBytes=0
-                fun line():String{
-                    val out=ByteArrayOutputStream()
-                    while(true){
-                        sock.soTimeout=remaining()
-                        val c=input.read()
-                        if(c<0)throw EOFException()
-                        if(++headerBytes>16384 || out.size()>4096)refuse("headers")
-                        if(c==10)break
-                        out.write(c)
-                    }
-                    val text=out.toString("US-ASCII")
-                    if(!text.endsWith("\\r"))refuse("headers")
-                    return text.dropLast(1)
-                }
-                val status=Regex("HTTP/1\\\\.[01] (\\\\d{3})(?: .*)?").matchEntire(line())?.groupValues?.get(1)?.toInt()?:refuse("http")
-                val headers=HashMap<String,String>()
-                while(true){
-                    val line=line();if(line.isEmpty())break
-                    val colon=line.indexOf(':');if(colon<=0)refuse("headers")
-                    val key=line.substring(0,colon).lowercase(Locale.ROOT)
-                    val value=line.substring(colon+1).trim()
-                    if(key in setOf("location","content-range","content-length","content-encoding","transfer-encoding")){
-                        if(headers.put(key,value)!=null)refuse("headers")
-                    }
-                }
+                val head=readHead(input){sock.soTimeout=remaining()}
+                val status=head.status
+                val headers=head.headers
                 if(followable(status))return Reply.Redirect(headers["location"]?:refuse("redirect_location"))
                 if(status in 300..399)refuse("redirect_status")
                 if(status!=206)refuse("range_refused")

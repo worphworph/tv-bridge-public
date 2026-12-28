@@ -64,7 +64,7 @@ def apply(root, here):
     rootView.remove(clearDivider);rootView.insert(position,single)
     tree.write(layout,encoding='utf-8',xml_declaration=True)
     view=pkg/'activity/main/view/SiteSettingsView.kt'
-    patch(view,'        fun chooseSiteView()','        fun chooseSiteView()\n        fun chooseThirdPartyCookies() {}')
+    patch(view,'        fun chooseSiteView()','        fun chooseSiteView()\n        fun chooseThirdPartyCookies(host: String, onSaved: (com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice, Boolean) -> Unit) {}')
     for old,new in [
       ('vb.llSiteView, vb.llPlayer, vb.llClearData','vb.llSiteView, vb.llPlayer, vb.llThirdPartyCookies, vb.llClearData'),
       ('vb.ivSiteView, vb.ivPlayer, vb.ivClearData','vb.ivSiteView, vb.ivPlayer, vb.ivThirdPartyCookies, vb.ivClearData'),
@@ -73,19 +73,30 @@ def apply(root, here):
       ('vb.tvSiteViewCaption, vb.tvPlayerCaption,','vb.tvSiteViewCaption, vb.tvPlayerCaption, vb.tvThirdPartyCookiesCaption,'),
       ('vb.tvSiteViewValue, vb.tvPlayerValue)','vb.tvSiteViewValue, vb.tvPlayerValue, vb.tvThirdPartyCookiesValue)'),
       ('vb.ivSiteViewChevron, vb.ivPlayerChevron)','vb.ivSiteViewChevron, vb.ivPlayerChevron, vb.ivThirdPartyCookiesChevron)'),
-      ('        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }','        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }\n        vb.llThirdPartyCookies.setOnClickListener { callback?.chooseThirdPartyCookies() }'),
-      ('        val clearData = if (state.siteDataClearable','''        val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
-        renderCookieMode(state.host, com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies(),
-            cookies.privateMode(), cookies.global(context), cookies.choice(context, state.host))
+      ('        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }','        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }\n        vb.llThirdPartyCookies.setOnClickListener {\n            val host = renderedCookieHost ?: return@setOnClickListener\n            callback?.chooseThirdPartyCookies(host) { choice, global ->\n                if (renderedCookieHost == host) {\n                    val matches = renderCookieMode(host, true, false, global, choice)\n                    com.phlox.tvwebbrowser.activity.main.view.BridgeCookieChoiceDialog.recordRender(choice, matches, isAttachedToWindow, isShown)\n                }\n            }\n        }'),
+      ('        val clearData = if (state.siteDataClearable','''        refreshCookieMode(state.host, state.tabIdentity)
         val clearData = if (state.siteDataClearable'''),
       ('val shown = rows.filter { it.visibility == VISIBLE }','val shown = rows.filter { it.visibility == VISIBLE && it.isFocusable }'),
       ('row == vb.llSiteView || row == vb.llPlayer)','row == vb.llSiteView || row == vb.llPlayer || row == vb.llThirdPartyCookies)')
     ]: patch(view,old,new)
     # Explicit render contract used by the real click->store->row integration test.
-    patch(view,'    /** "Connection is secure"', '''    fun renderCookieMode(host: String, supported: Boolean, privateMode: Boolean, global: Boolean,
-                         choice: com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice) {
+    patch(view,'    /** "Connection is secure"', '''    private var renderedCookieHost: String? = null
+    private var renderedCookieTabIdentity: Int? = null
+    fun refreshCookieMode(host: String, tabIdentity: Int, force: Boolean = false) {
         val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
-        val showCookies = variant == Variant.PANEL && cookies.hostKey(host) != null
+        val key = cookies.hostKey(host)
+        if (!force && renderedCookieHost == key && renderedCookieTabIdentity == tabIdentity) return
+        renderedCookieTabIdentity = tabIdentity
+        val supported = com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies()
+        val privateMode = cookies.privateMode()
+        renderCookieMode(host, supported, privateMode, cookies.global(context), cookies.choice(context, key))
+    }
+
+    fun renderCookieMode(host: String, supported: Boolean, privateMode: Boolean, global: Boolean,
+                         choice: com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice): Boolean {
+        val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
+        renderedCookieHost = cookies.hostKey(host)
+        val showCookies = variant == Variant.PANEL && renderedCookieHost != null
         BridgeAdaptiveMenus.setVisibility(vb.llThirdPartyCookies, if (showCookies) VISIBLE else GONE)
         BridgeAdaptiveMenus.setVisibility(vb.vThirdPartyCookiesSeparator, vb.llThirdPartyCookies.visibility)
         val effective = cookies.effective(global, choice, privateMode, showCookies)
@@ -107,6 +118,11 @@ def apply(root, here):
         if (!supported) vb.tvThirdPartyCookiesValue.text = "—"
         vb.llThirdPartyCookies.isEnabled = supported && !privateMode
         vb.llThirdPartyCookies.isFocusable = supported && !privateMode
+        vb.tvThirdPartyCookiesValue.requestLayout()
+        vb.tvThirdPartyCookiesValue.invalidate()
+        vb.llThirdPartyCookies.requestLayout()
+        vb.llThirdPartyCookies.postInvalidateOnAnimation()
+        return vb.tvThirdPartyCookiesValue.text.toString() == (if (supported) context.getString(selectedText) else "—")
     }
 
     /** "Connection is secure"''')
@@ -148,14 +164,19 @@ def apply(root, here):
         '''        vb.svSiteSettings.scrollTo(0, 0)
         val bottomMargin = (6 * resources.displayMetrics.density + .5f).toInt()
         showUnder(anchor, resources.getDimensionPixelSize(R.dimen.ds_site_panel_gap), vb.vSiteSettings.firstRow, bottomMargin = bottomMargin)''')
+    patch(panel,'    fun render(state: CurrentTabState) = vb.vSiteSettings.render(state)',
+        '    fun render(state: CurrentTabState) = vb.vSiteSettings.render(state)\n\n    fun refreshCookieMode(host: String, tabIdentity: Int) = vb.vSiteSettings.refreshCookieMode(host, tabIdentity, force = true)')
     shell=pkg/'activity/main/TvShell.kt'
+    patch(shell,'        vb.vSitePanel.show(vb.vActionBar.anchorOf(BrowserAction.SITE_SETTINGS).view)',
+        '        vb.vSitePanel.refreshCookieMode(controller.currentTabState.value.host, controller.currentTabState.value.tabIdentity)\n        vb.vSitePanel.show(vb.vActionBar.anchorOf(BrowserAction.SITE_SETTINGS).view)')
     patch(shell,'        override fun chooseSitePlayer() = this@TvShell.chooseSitePlayer()','''        override fun chooseSitePlayer() = this@TvShell.chooseSitePlayer()
 
-        override fun chooseThirdPartyCookies() {
+        override fun chooseThirdPartyCookies(host: String, onSaved: (com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice, Boolean) -> Unit) {
             val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
             if (!com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies() || cookies.privateMode()) return
             val tab = controller.currentTab.value ?: return
-            val target = cookies.hostKey(controller.currentTabState.value.host) ?: return
+            val target = cookies.hostKey(host) ?: return
+            if (cookies.hostKey(controller.currentTabState.value.host) != target) return
             val initial = cookies.choice(activity, target)
             com.phlox.tvwebbrowser.activity.main.view.BridgeCookieChoiceDialog.show(activity, initial) { selected ->
                 // Persist the host the user actually selected, never a later redirect's host.
@@ -166,7 +187,7 @@ def apply(root, here):
                 com.phlox.tvwebbrowser.activity.main.view.BridgeCookieChoiceDialog.record(initial, selected, persisted, saved, active)
                 if (saved && active) {
                     // The native policy was already reapplied to the actual WebView; update the label now.
-                    vb.vSitePanel.render(current)
+                    onSaved(persisted, cookies.global(activity))
                 } else if (!saved) android.widget.Toast.makeText(activity, R.string.bridge_cookies_save_failed,
                     android.widget.Toast.LENGTH_SHORT).show()
             }

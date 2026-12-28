@@ -35,6 +35,9 @@ object BridgeCookieChoiceDialog {
         }
         return dialog
     }
+    fun recordRender(expected:Choice,matches:Boolean,attached:Boolean,shown:Boolean) {
+        runCatching{Log.i("BridgeCookieMode","stage=render expected=$expected labelMatches=$matches attached=$attached shown=$shown")}
+    }
     fun record(before:Choice,requested:Choice,persisted:Choice,saved:Boolean,active:Boolean) {
         // Fixed enums and booleans only: no hosts, URLs, cookie values or contents.
         runCatching{Log.i("BridgeCookieMode","stage=commit before=$before requested=$requested persisted=$persisted saved=$saved active=$active")}

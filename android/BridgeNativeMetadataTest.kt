@@ -2,6 +2,12 @@ package com.phlox.tvwebbrowser.activity.main
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.InetAddress
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
 import java.nio.ByteBuffer
 
 class BridgeNativeMetadataTest {
@@ -51,6 +57,115 @@ class BridgeNativeMetadataTest {
         assertNull(m.validatedRange(206,headers+("content-range" to "bytes 0-262143/262144"),0))
         assertNull(m.validatedRange(206,headers+("transfer-encoding" to "chunked"),0))
         assertNull(m.validatedRange(206,headers+("content-encoding" to "gzip"),0))
+    }
+    private fun response(text:String)=ByteArrayInputStream(text.toByteArray(Charsets.ISO_8859_1))
+    @Test fun exactWireRequestUsesRealCrlfAndNoSessionCredentials() {
+        val target=m.target("https://cdn.example/video.mp4?sig=x%2By")!!
+        val request=m.requestBytes(target,300000).toString(Charsets.US_ASCII)
+        assertEquals("GET /video.mp4?sig=x%2By HTTP/1.1\r\nHost: cdn.example\r\nRange: bytes=300000-562143\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",request)
+        assertFalse(request.contains("\\r"));assertFalse(request.contains("\\n"))
+        assertFalse(request.contains("Cookie:"));assertFalse(request.contains("Authorization:"));assertFalse(request.contains("Referer:"))
+    }
+    @Test fun longRedirectAndIdenticalRepeatedLengthAreAcceptedWithoutReadingBody() {
+        val location="https://cdn.example/video.mp4?sig="+"q".repeat(5000)
+        val input=response("HTTP/1.1 302 Found\r\nLocation: "+location+"\r\n"+
+            "Content-Length: 4\r\ncontent-length: 4, 4\r\nSet-Cookie: synthetic="+"x".repeat(6000)+"\r\n\r\nbody")
+        val head=m.readHead(input)
+        assertEquals(302,head.status);assertEquals(location,head.headers["location"])
+        assertEquals("4",head.headers["content-length"])
+        assertEquals(setOf("location","content-length"),head.headers.keys)
+        assertEquals(4,input.available())
+        val source=m.target("http://media.example/file.mp4")!!
+        assertEquals(location,m.redirected(source,head.headers["location"]!!)!!.uri.toString())
+    }
+    @Test fun repeatedIdenticalRangeLengthValidatesButConflictingOrMalformedDoesNot() {
+        val head=m.readHead(response("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-262143/900000\r\n"+
+            "Content-Length: 262144, 262144\r\ncontent-length: 262144\r\n\r\n"))
+        assertEquals(262144 to 900000L,m.validatedRange(head.status,head.headers,0))
+        fun reason(headers:String)=runCatching{m.readHead(response("HTTP/1.1 206 Partial Content\r\n"+headers+"\r\n"))}.exceptionOrNull()?.message
+        assertEquals("header_conflicting_length",reason("Content-Length: 1\r\nContent-Length: 2\r\n"))
+        assertEquals("header_conflicting_length",reason("Content-Length: 1, 2\r\n"))
+        assertEquals("header_invalid_length",reason("Content-Length: +5\r\n"))
+        assertEquals("header_duplicate_location",reason("Location: /a\r\nLocation: /a\r\n"))
+        assertEquals("header_duplicate_range",reason("Content-Range: bytes 0-1/9\r\nContent-Range: bytes 0-1/9\r\n"))
+    }
+    @Test fun malformedAndOversizedHeadersAreRejectedWithSpecificSanitizedReasons() {
+        fun reason(raw:String)=runCatching{m.readHead(response(raw))}.exceptionOrNull()?.message
+        val prefix="HTTP/1.1 302 Found\r\n"
+        assertEquals("header_crlf",reason("HTTP/1.1 302 Found\nLocation: /a\r\n\r\n"))
+        assertEquals("header_name",reason(prefix+" broken: folded\r\n\r\n"))
+        assertEquals("header_name",reason(prefix+"Location /broken\r\n\r\n"))
+        assertEquals("header_control",reason(prefix+"Location: /a\rX\r\n\r\n"))
+        assertEquals("header_location_limit",reason(prefix+"Location: /"+"a".repeat(m.MAX_LOCATION)+"\r\n\r\n"))
+        assertEquals("header_line_limit",reason(prefix+"X-Ignored: "+"a".repeat(m.MAX_HEADER_LINE)+"\r\n\r\n"))
+        assertEquals("header_total_limit",reason(prefix+("X-Ignored: "+"x".repeat(14000)+"\r\n").repeat(5)+"\r\n"))
+        assertEquals("header_eof",reason(prefix+"Location: /a\r\n"))
+    }
+    @Test fun localSocketFixtureExchangesReal302And206AndReadsMp4Metadata() {
+        val body=box("ftyp","isom".toByteArray())+moov()
+        val loopback=InetAddress.getLoopbackAddress()
+        val requests=ArrayList<String>()
+        val failure=AtomicReference<Throwable?>()
+        ServerSocket(0,2,loopback).use{server ->
+            server.soTimeout=3000
+            val worker=Thread{
+                try{
+                    repeat(2){index ->
+                        server.accept().use{peer ->
+                            peer.soTimeout=3000
+                            val bytes=ByteArrayOutputStream()
+                            val delimiter=byteArrayOf(13,10,13,10)
+                            var matched=0
+                            while(matched<4){
+                                val c=peer.getInputStream().read()
+                                require(c>=0 && bytes.size()<16384)
+                                bytes.write(c)
+                                matched=if(c==delimiter[matched].toInt())matched+1 else if(c==13)1 else 0
+                            }
+                            requests.add(bytes.toString("US-ASCII"))
+                            val out=peer.getOutputStream()
+                            if(index==0){
+                                out.write("HTTP/1.1 302 Found\r\nLocation: /resolved.mp4?sig=x%2By\r\nContent-Length: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                            }else{
+                                out.write(("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-"+(body.size-1)+"/900000\r\n"+
+                                    "Content-Length: "+body.size+"\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+                                out.write(body)
+                            }
+                            out.flush()
+                        }
+                    }
+                }catch(t:Throwable){failure.set(t)}
+            }
+            worker.start()
+            try{
+                // A local fixture substitutes only the socket endpoint; production
+                // still enforces the public DNS/pin policy and cannot connect here.
+                val flow=BridgeNativeMetadata.RedirectFlow(m.target("http://fixture.example/original.mp4")!!)
+                val first=flow.range(0){target,offset ->
+                    Socket(loopback,server.localPort).use{peer ->
+                        peer.soTimeout=3000
+                        peer.getOutputStream().apply{write(m.requestBytes(target,offset));flush()}
+                        val input=DataInputStream(peer.getInputStream())
+                        val head=m.readHead(input)
+                        if(m.followable(head.status))BridgeNativeMetadata.Reply.Redirect(head.headers["location"]!!)
+                        else {
+                            val (length,total)=m.validatedRange(head.status,head.headers,offset)!!
+                            val response=ByteArray(length);input.readFully(response)
+                            BridgeNativeMetadata.Reply.Data(BridgeNativeMetadata.Range(response,offset,total))
+                        }
+                    }
+                }
+                val info=m.parse(first){fail("second metadata range not needed");null}!!
+                assertEquals(854,info.width);assertEquals(480,info.height);assertEquals(123.4,info.duration!!,0.001)
+                worker.join(3000)
+                failure.get()?.let{throw AssertionError(it)}
+                assertFalse(worker.isAlive)
+                assertEquals(2,requests.size)
+                assertTrue(requests[0].startsWith("GET /original.mp4 HTTP/1.1\r\n"))
+                assertTrue(requests[1].startsWith("GET /resolved.mp4?sig=x%2By HTTP/1.1\r\n"))
+                assertTrue(requests.all{it.contains("\r\nRange: bytes=0-262143\r\n") && !it.contains("Cookie:") && !it.contains("Authorization:")})
+            }finally{server.close();worker.join(3000)}
+        }
     }
     @Test fun ordinaryRedirectsResolveExactLocationAndRejectDowngradeOrCredentials() {
         val base=m.target("http://media.example/a/movie.mp4?old=1")!!

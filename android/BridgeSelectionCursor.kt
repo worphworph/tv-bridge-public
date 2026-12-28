@@ -15,7 +15,7 @@ import android.view.WindowManager
 import com.phlox.tvwebbrowser.AppContext
 import com.phlox.tvwebbrowser.Config
 
-internal fun bridgeDrawerDirectionApproach(x: Float, y: Float, pressed: Boolean, grabbing: Boolean, selection: Boolean): Boolean =
+fun bridgeDrawerDirectionApproach(x: Float, y: Float, pressed: Boolean, grabbing: Boolean, selection: Boolean): Boolean =
     !pressed && !grabbing && !selection && x > 0f && x > kotlin.math.abs(y) * 1.25f
 
 /**

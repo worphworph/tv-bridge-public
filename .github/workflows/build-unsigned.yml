@@ -162,7 +162,7 @@ jobs:
             echo "Refusing to publish a signed artifact"; exit 1
           fi
           "$aapt" dump badging candidate/TV-Bridge-unsigned-arm64.apk > candidate/APK_BADGING.txt
-          grep -F "package: name='org.tvbridge.browser.gecko.dev' versionCode='147'" candidate/APK_BADGING.txt
+          grep -F "package: name='org.tvbridge.browser.gecko.dev' versionCode='148'" candidate/APK_BADGING.txt
           python3 - <<'PY'
           import pathlib, zipfile, xml.etree.ElementTree as ET
           apk=pathlib.Path('candidate/TV-Bridge-unsigned-arm64.apk')
@@ -184,7 +184,7 @@ jobs:
                   assert int(suite.attrib['failures'])==0 and int(suite.attrib['errors'])==0
                   for case in suite.iter('testcase'):
                       if case.find('skipped') is None: passed.add(case.attrib['classname'])
-          for name in ('BridgeCustomFilterPolicyTest','BridgeNativeFilterCommandsTest','BridgeBackgroundThumbnailPolicyTest'):
+          for name in ('BridgeCustomFilterPolicyTest','BridgeNativeFilterCommandsTest','BridgeBackgroundThumbnailPolicyTest','BridgeHlsSelectionTest'):
               assert any(c.endswith('.'+name) for c in passed),name
           PY
           git rev-parse HEAD > candidate/TV_BRIDGE_COMMIT.txt

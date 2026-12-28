@@ -8,6 +8,15 @@ data class BridgeVideoMetadata(val id: Int, val status: String, val ms: Int, val
     companion object {
         private val statuses = setOf("started","complete","unavailable","budget","stream_unavailable","http",
             "too_large","range_refused","range_unverified","cancelled","timeout","denied")
+        private val resolution = Regex("""(?:^|,)RESOLUTION=(\d+)x(\d+)(?:,|$)""")
+        fun masterResolution(text: String): Pair<Int, Int>? = text.lineSequence()
+            .map { it.trim() }.filter { it.startsWith("#EXT-X-STREAM-INF:") }
+            .mapNotNull { line ->
+                val m = resolution.find(line.substringAfter(':')) ?: return@mapNotNull null
+                val w = m.groupValues[1].toIntOrNull()?.takeIf { it in 1..16384 } ?: return@mapNotNull null
+                val h = m.groupValues[2].toIntOrNull()?.takeIf { it in 1..16384 } ?: return@mapNotNull null
+                w to h
+            }.maxByOrNull { it.first.toLong() * it.second }
         fun parse(value: JSONObject?): BridgeVideoMetadata? {
             value ?: return null
             val id = value.optInt("id",0).takeIf { it in 1..2 } ?: return null

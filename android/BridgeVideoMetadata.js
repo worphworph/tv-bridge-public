@@ -187,7 +187,8 @@ function bridgeCreateMetadataProbe(onResult, candidateStillPresent, env, capture
                 var data=await read(task,task.url,0,true);
                 var info=parseHls(new TextDecoder().decode(data.bytes),task.url);
                 // Only follow the exact declared variant if the page had already detected that URL, never guessed variants or media segments.
-                if(info && !info.duration && info.variant && capturedRelated && capturedRelated(info.variant)) {
+                if(info && !info.duration && info.variant && capturedRelated && capturedRelated(info.variant) &&
+                    new URL(info.variant).origin===new URL(task.url).origin) {
                     try { var next=await read(task,info.variant,0,true); var child=parseHls(new TextDecoder().decode(next.bytes),info.variant);
                         if(child && !child.advertised && child.duration) info.duration=child.duration;
                     } catch(_) {} // keep verified master resolution if its duration cannot be read

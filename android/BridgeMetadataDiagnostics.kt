@@ -1,19 +1,29 @@
 package com.phlox.tvwebbrowser.webengine
 
 import android.util.Log
+import java.util.WeakHashMap
 
-/** Optional observation only; process-local frame identity, candidate ordinal, no URLs or request headers. */
+/** Optional observation only; process-local frame identity and bounded candidate ordinal, never URL or headers. */
 object BridgeMetadataDiagnostics {
     private const val ENABLED = __BRIDGE_DIAGNOSTICS_ENABLED__
-    fun record(frame: Any, before: List<PageVideo>, incoming: List<PageVideo>, displayed: List<PageVideo>) {
+    private data class FrameLog(val seen: MutableMap<Int,String> = HashMap(), var events: Int = 0)
+    private val frames = WeakHashMap<Any, FrameLog>()
+
+    @Synchronized fun record(frame: Any, before: List<PageVideo>, incoming: List<PageVideo>, displayed: List<PageVideo>) {
         if (!ENABLED) return
-        for (candidate in incoming) {
-            val m = candidate.bridgeMetadata ?: continue
-            val old = before.firstOrNull { it.url == candidate.url && it.pageUrl == candidate.pageUrl }
-            if (old?.bridgeMetadata == m && old.width == candidate.width &&
-                old.height == candidate.height && old.duration == candidate.duration) continue
+        if (incoming.isEmpty()) { frames.remove(frame); return }
+        val log=frames.getOrPut(frame) { FrameLog() }
+        if(log.events>=32) return
+        for ((index,candidate) in incoming.withIndex()) {
+            val m = candidate.bridgeMetadata
             val shown = displayed.firstOrNull { it.url == candidate.url && it.pageUrl == candidate.pageUrl }
-            runCatching { Log.i("BridgeMetadataDiag", "frame=${Integer.toHexString(System.identityHashCode(frame))} candidate=${m.id} kind=${candidate.kind} stage=${m.status} elapsedMs=${m.ms} bytes=${m.bytes} requests=${m.requests} dom=${candidate.width ?: -1}x${candidate.height ?: -1} domDuration=${candidate.duration?.toLong() ?: -1} probe=${m.width ?: -1}x${m.height ?: -1} probeDuration=${m.duration?.toLong() ?: -1} advertised=${m.advertised} display=${shown?.bridgeDisplayResolution() ?: "-"} displayDuration=${shown?.bridgeDisplayDuration()?.toLong() ?: -1}") }
+            if (m == null && candidate.bridgeDrawerVideo != true && shown?.bridgeMetadata == null) continue
+            val stage = m?.status ?: if (shown?.bridgeMetadata != null) "cached" else "dom"
+            val detail = "candidate=${index+1} probeId=${m?.id ?: 0} kind=${candidate.kind} stage=$stage elapsedMs=${m?.ms ?: 0} bytes=${m?.bytes ?: 0} requests=${m?.requests ?: 0} dom=${candidate.width ?: -1}x${candidate.height ?: -1} domDuration=${candidate.duration?.toLong() ?: -1} probe=${m?.width ?: -1}x${m?.height ?: -1} probeDuration=${m?.duration?.toLong() ?: -1} advertised=${m?.advertised ?: false} display=${shown?.bridgeDisplayResolution() ?: "-"} displayDuration=${shown?.bridgeDisplayDuration()?.toLong() ?: -1}"
+            if(log.seen[index]==detail) continue
+            log.seen[index]=detail
+            if(log.events++>=32) return
+            runCatching { Log.i("BridgeMetadataDiag", "frame=${Integer.toHexString(System.identityHashCode(frame))} $detail") }
         }
     }
 }

@@ -27,4 +27,17 @@ class BridgeVideoMetadataTest {
         assertEquals(v,list.onFrameVideos("frame",listOf(v)).single())
         assertNull(list.videosOf("frame").single().bridgeMetadata)
     }
+    @Test fun cachedHlsMetadataDoesNotChangeManifestSelection() {
+        val url="https://example.test/master.m3u8"
+        val child="https://example.test/hd.m3u8"
+        val manifest=HlsPlaylist.parse("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720\nhd.m3u8",url)
+        assertEquals(HlsPlaylist.Master(setOf(child)),manifest)
+        val map=mapOf(url to manifest, child to HlsPlaylist.Media(80.0,true))
+        val v=PageVideo(url,PageVideo.Kind.HLS)
+        val list=PageVideoList<String>(playlists={map[it]})
+        val shown=list.onFrameVideos("frame",listOf(v)).single()
+        assertEquals("≤1280×720",shown.bridgeDisplayResolution())
+        assertEquals(80.0,shown.bridgeDisplayDuration()!!,0.0)
+        assertEquals(v,list.videosOf("frame").single())
+    }
 }

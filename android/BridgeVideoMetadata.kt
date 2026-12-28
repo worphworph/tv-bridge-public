@@ -1,0 +1,30 @@
+package com.phlox.tvwebbrowser.webengine
+
+import org.json.JSONObject
+
+/** Presentation-only metadata, never supplied to source matching or a player. */
+data class BridgeVideoMetadata(val id: Int, val status: String, val ms: Int, val bytes: Int, val requests: Int,
+                               val width: Int?, val height: Int?, val duration: Double?, val advertised: Boolean) {
+    companion object {
+        private val statuses = setOf("started","complete","unavailable","budget","stream_unavailable","http",
+            "too_large","range_refused","range_unverified","cancelled","timeout","denied")
+        fun parse(value: JSONObject?): BridgeVideoMetadata? {
+            value ?: return null
+            val id = value.optInt("id",0).takeIf { it in 1..2 } ?: return null
+            val status = value.optString("status").takeIf { it in statuses } ?: return null
+            val w = value.optInt("width",0).takeIf { it in 1..16384 }
+            val h = value.optInt("height",0).takeIf { it in 1..16384 }
+            val d = value.optDouble("duration").takeIf { it.isFinite() && it > 0 && it <= 604800 }
+            return BridgeVideoMetadata(id,status,value.optInt("ms").coerceIn(0,10000),value.optInt("bytes").coerceIn(0,524288),
+                value.optInt("requests").coerceIn(0,2),w,h,d,value.optBoolean("advertised"))
+        }
+    }
+}
+fun PageVideo.bridgeDisplayResolution(): String? {
+    if ((width ?: 0) > 0 && (height ?: 0) > 0) return "${width}×${height}"
+    val m = bridgeMetadata ?: return null
+    if (m.status != "complete" || m.width == null || m.height == null) return null
+    return (if (m.advertised) "≤" else "") + "${m.width}×${m.height}"
+}
+fun PageVideo.bridgeDisplayDuration(): Double? = duration?.takeIf { it.isFinite() && it > 0 }
+    ?: bridgeMetadata?.takeIf { it.status == "complete" }?.duration

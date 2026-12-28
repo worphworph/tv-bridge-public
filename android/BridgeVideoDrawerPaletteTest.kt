@@ -50,23 +50,29 @@ class BridgeVideoDrawerPaletteTest {
         val handle = root.getChildAt(1) as FrameLayout
         val icon = handle.getChildAt(0) as ImageView
         val manualPanel = fill(panel)
-        val manualHandle = fill(handle)
+        val manualHandle = selectorFill(handle)
         val manualTint = icon.colorFilter
+        val shape = (handle.background as StateListDrawable).current as GradientDrawable
+        val corners = shape.cornerRadii!!
+        assertTrue(corners[0] > 0f && corners[6] > 0f)
+        assertEquals(0f, corners[2], .001f)
+        assertEquals(0f, corners[4], .001f)
+        assertTrue(handle.elevation < 11 * handle.resources.displayMetrics.density)
         drawer.edgeVisible(true)
         drawer.applyPalette(green)
         assertEquals(green.menu, fill(panel))
-        assertEquals(green.button, fill(handle))
+        assertEquals(green.button, selectorFill(handle))
         assertEquals(PorterDuffColorFilter(green.text, PorterDuff.Mode.SRC_ATOP), icon.colorFilter)
         drawer.highlightOffer(true)
         assertEquals(PorterDuffColorFilter(green.accent, PorterDuff.Mode.SRC_ATOP), icon.colorFilter)
         drawer.applyPalette(violet)
         assertTrue(handle.isSelected)
-        assertEquals(violet.button, fill(handle))
+        assertEquals(violet.selected, selectorFill(handle, android.R.attr.state_selected))
         assertEquals(PorterDuffColorFilter(violet.accent, PorterDuff.Mode.SRC_ATOP), icon.colorFilter)
         drawer.highlightOffer(false)
         drawer.applyPalette(null)
         assertEquals(manualPanel, fill(panel))
-        assertEquals(manualHandle, fill(handle))
+        assertEquals(manualHandle, selectorFill(handle))
         assertEquals(manualTint, icon.colorFilter)
     }
 

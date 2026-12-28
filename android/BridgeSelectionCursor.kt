@@ -15,6 +15,9 @@ import android.view.WindowManager
 import com.phlox.tvwebbrowser.AppContext
 import com.phlox.tvwebbrowser.Config
 
+internal fun bridgeDrawerDirectionApproach(x: Float, y: Float, pressed: Boolean, grabbing: Boolean, selection: Boolean): Boolean =
+    !pressed && !grabbing && !selection && x > 0f && x > kotlin.math.abs(y) * 1.25f
+
 /**
  * The virtual cursor: movement, the selection keys, visibility timing, press and grab state.
  * Movement comes as a direction vector ([setDirection]), not as keys: a `DPADNavigationEventsAdapter`
@@ -258,6 +261,11 @@ class CursorDrawerDelegate(val context: Context, val surface: View, private val 
         surface.keyDispatcherState?.reset(this)
         surface.postInvalidate()
     }
+
+    // Read-only intent for the native film tab. Does not change cursor movement,
+    // scrolling, drag state or any other consumer of the cursor delegate.
+    fun bridgeDrawerApproachIntent(): Boolean = bridgeDrawerDirectionApproach(
+        cursorDirection.x, cursorDirection.y, dpadCenterPressed, grabMode, bridgeSelectionArmed)
 
     fun canHandleBackNavigation(): Boolean {
         return grabMode || bridgeSelectionArmed

@@ -32,6 +32,37 @@ internal class BridgeDrawerAutoGate {
     }
 }
 
+/** The visual tab, its deliberate hover approach, and wider release hysteresis are distinct. */
+internal data class BridgeDrawerEdgeRegion(
+    val left: Float, val top: Float, val width: Float, val height: Float,
+    val approachWidth: Float, val hitSlop: Float, val releaseSlop: Float
+) {
+    fun hit(x: Float, y: Float): Boolean = x >= left - hitSlop && x < left + width + hitSlop &&
+        y >= top - hitSlop && y < top + height + hitSlop
+    fun approach(x: Float, y: Float): Boolean = x >= left - approachWidth && x < left + width + hitSlop &&
+        y >= top - hitSlop && y < top + height + hitSlop
+    fun held(x: Float, y: Float): Boolean =
+        x >= left - approachWidth - releaseSlop && x < left + width + hitSlop + releaseSlop &&
+        y >= top - hitSlop - releaseSlop && y < top + height + hitSlop + releaseSlop
+}
+
+/** Hover can fire once, only while intentionally moving toward the right-hand tab. */
+internal class BridgeDrawerEdgeGate {
+    var latched = false
+        private set
+    fun observe(region: BridgeDrawerEdgeRegion, x: Float, y: Float, approachingRight: Boolean): Boolean {
+        if (!region.held(x, y)) {
+            latched = false
+            return false
+        }
+        if (latched || !approachingRight || !region.approach(x, y)) return false
+        latched = true
+        return true
+    }
+    fun latch() { latched = true }
+    fun reset() { latched = false }
+}
+
 /** Additional list, independent of the original toolbar Videos panel. */
 internal class BridgeVideoDrawer(
     private val root: RelativeLayout,
@@ -140,19 +171,18 @@ internal class BridgeVideoDrawer(
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
     private val edge = android.widget.ImageView(context).apply {
-        setImageResource(R.drawable.ic_chevron_down)
-        rotation = 90f
+        setImageResource(R.drawable.ic_bridge_edge_chevron)
         scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         setColorFilter(color(R.attr.tbColorDsIcon))
     }
     private val edgeTab = android.widget.FrameLayout(context).apply {
         isFocusable = false
         isClickable = true
-        background = context.getDrawable(R.drawable.ds_control_group_bg)
+        background = edgeBackground()
         contentDescription = "Otwórz listę filmów"
-        addView(edge, android.widget.FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+        addView(edge, android.widget.FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
         setOnClickListener { reopen() }
-        elevation = dp(11).toFloat()
+        elevation = dp(2).toFloat()
         visibility = View.GONE
     }
     private var items = emptyList<PageVideo>()
@@ -171,7 +201,7 @@ internal class BridgeVideoDrawer(
             bottomMargin = dp(8)
             marginEnd = dp(6)
         })
-        root.addView(edgeTab, RelativeLayout.LayoutParams(dp(20), dp(56)).apply {
+        root.addView(edgeTab, RelativeLayout.LayoutParams(dp(18), dp(48)).apply {
             addRule(RelativeLayout.ALIGN_PARENT_END)
             addRule(RelativeLayout.CENTER_VERTICAL)
         })
@@ -200,9 +230,33 @@ internal class BridgeVideoDrawer(
             paintText(control, R.attr.tbColorDsInk)
             BridgeAdaptiveTopBottom.paintBackground(control, BridgeAdaptiveTopBottom.Background.STANDALONE, next)
         }
-        BridgeAdaptiveTopBottom.paintBackground(edgeTab, BridgeAdaptiveTopBottom.Background.GROUP, next)
+        edgeTab.background = edgeBackground()
         paintEdge()
         rowPaint.forEach { it() }
+    }
+    private fun edgeBackground(): android.graphics.drawable.StateListDrawable {
+        val p = palette
+        val normal = p?.button ?: themeColor(context, R.attr.tbColorDsControl)
+        val selected = p?.selected ?: themeColor(context, R.attr.tbColorDsControlSelected)
+        val focused = p?.focused ?: themeColor(context, R.attr.tbColorDsControlFocused)
+        val line = p?.line ?: themeColor(context, R.attr.tbColorDsLine)
+        val focus = p?.focusBorder ?: themeColor(context, R.attr.tbColorDsFocus)
+        val hairline = context.resources.getDimensionPixelSize(R.dimen.ds_border_hairline)
+        val focusWidth = context.resources.getDimensionPixelSize(R.dimen.ds_focus_outline)
+        val r = dp(10).toFloat()
+        fun shape(fill: Int, stroke: Int, width: Int) = android.graphics.drawable.GradientDrawable().apply {
+            // Left outline is rounded; the right edge is attached flush to the page edge.
+            cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+            setColor(fill)
+            setStroke(width, stroke)
+        }
+        return android.graphics.drawable.StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), shape(focused, focus, focusWidth))
+            addState(intArrayOf(android.R.attr.state_hovered), shape(focused, focus, focusWidth))
+            addState(intArrayOf(android.R.attr.state_selected), shape(selected, line, hairline))
+            addState(intArrayOf(android.R.attr.state_activated), shape(selected, line, hairline))
+            addState(intArrayOf(), shape(normal, line, hairline))
+        }
     }
     private fun paintEdge() {
         val tint = if (edgeTab.isSelected) color(R.attr.tbColorDsSelected) else color(R.attr.tbColorDsIcon)
@@ -323,14 +377,21 @@ internal class BridgeVideoDrawer(
     fun edgeVisible(show: Boolean) {
         val v = if (show && !opened) View.VISIBLE else View.GONE
         if (edgeTab.visibility != v) edgeTab.visibility = v
+        if (v != View.VISIBLE) edgeTab.isHovered = false
     }
-    fun atEdge(x: Float, y: Float): Boolean {
-        if (!edgeTab.isShown) return false
+    fun edgeHover(hovered: Boolean) {
+        if (edgeTab.isHovered != hovered) edgeTab.isHovered = hovered
+    }
+    fun edgeRegion(): BridgeDrawerEdgeRegion? {
+        if (!edgeTab.isShown || edgeTab.width <= 0 || edgeTab.height <= 0) return null
         val loc = IntArray(2)
         edgeTab.getLocationOnScreen(loc)
-        return x >= loc[0] - dp(28) && x < loc[0] + edgeTab.width + dp(8) &&
-            y >= loc[1] - dp(30) && y < loc[1] + edgeTab.height + dp(30)
+        // A bounded approach band starts several cursor steps before the physical tab.
+        val approach = minOf(dp(112).toFloat(), root.width * .14f)
+        return BridgeDrawerEdgeRegion(loc[0].toFloat(), loc[1].toFloat(),
+            edgeTab.width.toFloat(), edgeTab.height.toFloat(), approach, dp(6).toFloat(), dp(14).toFloat())
     }
+    fun atEdge(x: Float, y: Float): Boolean = edgeRegion()?.hit(x, y) == true
     // Automatic opening changes only the opacity of this native overlay; no WebView motion or focus transfer.
     fun showPassive() {
         if (opened || items.isEmpty()) return

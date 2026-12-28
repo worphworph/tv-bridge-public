@@ -155,7 +155,7 @@
     private var bridgeDrawerVideos = emptyList<PageVideo>()
     private var bridgeEdgeKey: Int? = null
     private var bridgeHoverPending = false
-    private var bridgeEdgeLatched = false
+    private val bridgeEdgeGate = BridgeDrawerEdgeGate()
     private var bridgeDrawerReconcileNeeded = false
     private var bridgeDrawerOpening = false
     private val bridgeAutoGate = BridgeDrawerAutoGate()
@@ -176,7 +176,12 @@
     }
     private val bridgeHoverOpen = Runnable {
         bridgeHoverPending = false
-        if (!bridgeEdgeLatched && bridgeDrawerAtEdge() && bridgeDrawer?.opened != true) {
+        // Recheck the approach zone and page at execution. A quick release of Right
+        // after entering the zone is fine; dragging or scrolling never arms it.
+        val pointer = bridgeDrawerPointer()
+        val region = bridgeDrawer?.edgeRegion()
+        if (bridgeEdgeGate.latched && pointer != null && region != null &&
+            region.approach(pointer.first, pointer.second) && bridgeDrawer?.opened != true) {
             bridgeOpenDrawer()
         }
     }
@@ -184,21 +189,36 @@
         uiHandler.removeCallbacks(bridgeHoverOpen)
         bridgeHoverPending = false
     }
-    private fun bridgeDrawerHover() {
-        if (bridgeDrawer?.opened == true || bridgeDrawerBlocked()) {
+    // Invoked from pre-draw on cursor invalidations. Never engage inside traversal:
+    // post immediately and suppress only the triggering frame, so a fast cursor
+    // cannot visibly draw underneath the handle before the drawer opens.
+    private fun bridgeDrawerHover(): Boolean {
+        val drawer = bridgeDrawer ?: return false
+        if (drawer.opened || bridgeDrawerBlocked() || bridgeEdgeKey != null) {
             bridgeCancelHover()
-            return
+            drawer.edgeHover(false)
+            return false
         }
-        if (!bridgeDrawerAtEdge()) {
+        val pointer = bridgeDrawerPointer()
+        val region = drawer.edgeRegion()
+        if (pointer == null || region == null) {
             bridgeCancelHover()
-            bridgeEdgeLatched = false
-            bridgeDrawer?.highlightOffer(bridgeDrawerOffered && bridgeDrawerAuto())
-            return
+            drawer.edgeHover(false)
+            return false
         }
-        if (!bridgeEdgeLatched && !bridgeHoverPending) {
+        val (x, y) = pointer
+        drawer.edgeHover(region.hit(x, y))
+        if (!region.approach(x, y)) {
+            bridgeCancelHover()
+            drawer.highlightOffer(bridgeDrawerOffered && bridgeDrawerAuto())
+        }
+        val intent = currentEngine?.virtualCursor?.getCursorDrawerDelegate()?.bridgeDrawerApproachIntent() == true
+        if (bridgeEdgeGate.observe(region, x, y, intent) && !bridgeHoverPending) {
             bridgeHoverPending = true
-            uiHandler.postDelayed(bridgeHoverOpen, 250)
+            uiHandler.post(bridgeHoverOpen)
+            return true
         }
+        return false
     }
     private fun bridgeDrawerReconcile() {
         if (!bridgeDrawerReconcileNeeded || bridgeDrawerLoading) return
@@ -225,7 +245,7 @@
             bridgeDrawerOffered = false
             bridgeDrawerReconcileNeeded = true
             bridgeCancelHover()
-            bridgeEdgeLatched = false
+            bridgeEdgeGate.reset()
             bridgeEmbeddedDismissed = null
             bridgeEmbedded?.visibility = View.GONE
             bridgeEmbeddedTarget = null
@@ -296,7 +316,7 @@
         bridgeDrawerOffered = true
         bridgeCancelAuto()
         bridgeCancelHover()
-        bridgeEdgeLatched = true
+        bridgeEdgeGate.latch()
         try {
             BridgeEngineSelection.panelCheckpoint("engage")
             currentEngine?.virtualCursor?.getCursorDrawerDelegate()?.cancelActiveGestures()
@@ -384,17 +404,20 @@
             .put("videos", items)
     }
 
-    private fun bridgeDrawerAtEdge(): Boolean {
-        if (bridgeDrawerBlocked()) return false
-        val cursor = currentEngine?.virtualCursor ?: return false
-        if (!cursor.isVirtualCursorMode()) return false
-        val delegate = cursor.getCursorDrawerDelegate() ?: return false
-        if (!delegate.drawsCursor) return false
+    private fun bridgeDrawerPointer(): Pair<Float, Float>? {
+        if (bridgeDrawerBlocked()) return null
+        val cursor = currentEngine?.virtualCursor ?: return null
+        if (!cursor.isVirtualCursorMode()) return null
+        val delegate = cursor.getCursorDrawerDelegate() ?: return null
+        if (!delegate.drawsCursor) return null
         val pos = delegate.cursorPosition
         val loc = IntArray(2)
         vb.flWebViewContainer.getLocationOnScreen(loc)
-        return bridgeDrawer?.atEdge(loc[0] + pos.x, loc[1] + pos.y) == true
+        return (loc[0] + pos.x) to (loc[1] + pos.y)
     }
+    private fun bridgeDrawerAtEdge(): Boolean = bridgeDrawerPointer()?.let { (x, y) ->
+        bridgeDrawer?.atEdge(x, y) == true
+    } ?: false
     private fun bridgeDrawerKey(event: KeyEvent): Boolean {
         if (bridgeEmbeddedKey(event)) return true
         if (bridgeDrawer?.key(event) == true) return true

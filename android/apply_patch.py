@@ -2220,4 +2220,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     video_handoff_overlay.apply(root, here)
     import detected_video_handoff_overlay
     detected_video_handoff_overlay.apply(root, here)
+    import playback_diagnostics_overlay
+    playback_diagnostics_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

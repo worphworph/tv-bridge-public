@@ -18,6 +18,7 @@ jobs:
     env:
       TV_BRIDGE_EXPERIMENTAL_VPN: '0'
       TV_BRIDGE_FOREGROUND_DIAGNOSTICS: '1'
+      TV_BRIDGE_PLAYBACK_DIAGNOSTICS: '1'
     steps:
       - uses: actions/checkout@v4
         with:

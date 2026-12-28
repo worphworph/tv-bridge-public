@@ -153,6 +153,7 @@
     private var bridgeDrawerLoading = false
     private var bridgeDrawerOffered = false
     private var bridgeDrawerVideos = emptyList<PageVideo>()
+    private val bridgeNativeMetadata by lazy { BridgeNativeMetadataCoordinator(activity.applicationContext, lifecycleScope) }
     private var bridgeEdgeKey: Int? = null
     private var bridgeHoverPending = false
     private val bridgeEdgeGate = BridgeDrawerEdgeGate()
@@ -251,6 +252,7 @@
             bridgeEmbedded?.visibility = View.GONE
             bridgeEmbeddedTarget = null
             bridgeDrawerVideos = emptyList()
+            bridgeNativeMetadata.clear()
             bridgeDrawer?.render(emptyList())
         }
         bridgeDrawerHost = site?.takeIf { it.isNotBlank() }?.lowercase(java.util.Locale.ROOT)
@@ -294,7 +296,12 @@
                 },
                 reopen = { bridgeOpenDrawer() }).also { it.applyPalette(bridgeDrawerPalette) }
         }
-        bridgeDrawer?.render(bridgeDrawerVideos)
+        val metadataTab = controller.currentTab.value
+        bridgeNativeMetadata.update(metadataTab, bridgeDrawerPage, bridgeDrawerVideos,
+            metadataTab != null && !metadataTab.incognito && !metadataTab.loading && !policy.kids && !bridgeDrawerLoading) {
+            bridgeDrawer?.render(bridgeNativeMetadata.display(bridgeDrawerVideos))
+        }
+        bridgeDrawer?.render(bridgeNativeMetadata.display(bridgeDrawerVideos))
         bridgeDrawerSync()
     }
     private fun bridgeDrawerSync() {

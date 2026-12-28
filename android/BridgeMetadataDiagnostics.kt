@@ -9,6 +9,15 @@ object BridgeMetadataDiagnostics {
     private data class FrameLog(val seen: MutableMap<Int,String> = HashMap(), var events: Int = 0)
     private val frames = WeakHashMap<Any, FrameLog>()
 
+    private var nativeEvents=0
+    @Synchronized fun nativeRecord(reason:String,requests:Int,bytes:Int,width:Int?,height:Int?,duration:Double?) {
+        if(!ENABLED || nativeEvents++>=64)return
+        val stage=if(reason.matches(Regex("[a-z_]{1,32}")))reason else "unknown"
+        runCatching { Log.i("BridgeMetadataDiag","native stage="+stage+" requests="+requests.coerceIn(0,2)+
+            " bytes="+bytes.coerceIn(0,524288)+" probe="+(width?:-1)+"x"+(height?:-1)+
+            " probeDuration="+(duration?.toLong()?:-1)) }
+    }
+
     @Synchronized fun record(frame: Any, before: List<PageVideo>, incoming: List<PageVideo>, displayed: List<PageVideo>) {
         if (!ENABLED) return
         if (incoming.isEmpty()) { frames.remove(frame); return }

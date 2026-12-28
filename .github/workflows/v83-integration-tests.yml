@@ -1,0 +1,144 @@
+name: V83 targeted Android integration tests (no APK)
+on:
+  push:
+    branches: [v83-integration-test]
+    paths: [".github/v83-test-request.json"]
+permissions:
+  contents: read
+concurrency:
+  group: tvbridge-v83-integration-tests
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.repository == 'worphworph/tv-bridge-public' && github.event.repository.private == false && github.event.head_commit.message == 'Test approved V83 Android integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TV_BRIDGE_EXPERIMENTAL_VPN: '0'
+      TV_BRIDGE_FOREGROUND_DIAGNOSTICS: '1'
+      TV_BRIDGE_PLAYBACK_DIAGNOSTICS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/*.test.mjs cloud/tests/*.test.mjs android/v59/test_home_focus.mjs
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - uses: actions/checkout@v4
+        with:
+          repository: truefedex/tv-bro
+          ref: c432d0453da605a25fc23dc3ba5c41f789b8100c
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Cache Gradle dependencies and public build state
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-read-only: true
+          cache-cleanup: on-success
+          dependency-graph: disabled
+          build-scan-publish: false
+      - uses: actions/checkout@v4
+        with:
+          repository: gorhill/uBlock
+          ref: 0bfe527faaf1a204d893c1431ee18e915055c173
+          path: upstream-ubo
+          persist-credentials: false
+      - name: Fingerprint Rust and Android NDK toolchains
+        id: rust-toolchain
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -f "$NDK/source.properties"
+          echo "id=$( { rustc -Vv; cargo -V; cat "$NDK/source.properties"; } | sha256sum | cut -d ' ' -f1 )" >> "$GITHUB_OUTPUT"
+      - name: Restore bounded Rust cache
+        continue-on-error: true
+        id: rust-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/adblock-jni/target
+          key: tvbridge-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-toolchain.outputs.id }}-0bfe527faaf1a204d893c1431ee18e915055c173-${{ hashFiles('rust/adblock-jni/Cargo.toml') }}-${{ hashFiles('rust/adblock-jni/src/**', 'rust/adblock-jni/tests/**', 'rust/adblock-jni/tools/**', 'rust/adblock-jni/build.rs', 'android/BridgeScriptletPlan.js') }}
+          restore-keys: |
+            tvbridge-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-toolchain.outputs.id }}-0bfe527faaf1a204d893c1431ee18e915055c173-${{ hashFiles('rust/adblock-jni/Cargo.toml') }}-
+      - name: Assemble pinned scriptlets and run native tests
+        run: |
+          node rust/adblock-jni/tools/assemble-scriptlets.mjs upstream-ubo "$RUNNER_TEMP/scriptlets.json" "$RUNNER_TEMP/bridge_frame_scriptlets.js" android/BridgeScriptletPlan.js
+          node --check "$RUNNER_TEMP/bridge_frame_scriptlets.js"
+          TVBRIDGE_SCRIPTLET_BUNDLE="$RUNNER_TEMP/scriptlets.json" cargo test --manifest-path rust/adblock-jni/Cargo.toml --all-targets
+      - name: Apply unpaired public overlay
+        run: |
+          python3 android/apply_patch.py upstream --check
+          if [ ! -f "$ANDROID_HOME/platforms/android-37.2/android.jar" ]; then
+            sdkmanager --install "platforms;android-37.2"
+          fi
+          python3 android/apply_patch.py upstream
+          mkdir -p upstream/app/src/main/assets
+          cp "$RUNNER_TEMP/bridge_frame_scriptlets.js" upstream/app/src/main/assets/bridge_frame_scriptlets.js
+      - name: Build ARM64 native engine
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          TVBRIDGE_SCRIPTLET_BUNDLE="$RUNNER_TEMP/scriptlets.json" cargo build --manifest-path rust/adblock-jni/Cargo.toml --release --target aarch64-linux-android
+          mkdir -p upstream/app/src/main/jniLibs/arm64-v8a/
+          cp rust/adblock-jni/target/aarch64-linux-android/release/libtvbridge_adblock.so upstream/app/src/main/jniLibs/arm64-v8a/
+      - name: Bound Rust cache size
+        id: rust-cache-size
+        run: |
+          set -euo pipefail
+          total=0
+          for path in "$HOME/.cargo/registry/index" "$HOME/.cargo/registry/cache" "$HOME/.cargo/git/db" rust/adblock-jni/target; do
+            if [ -d "$path" ]; then
+              size=$(du -sk "$path" | cut -f1)
+              total=$((total + size))
+            fi
+          done
+          echo "Rust cache size: ${total} KiB"
+          if [ "$total" -le 2097152 ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Save bounded Rust cache
+        continue-on-error: true
+        if: success() && github.ref == 'refs/heads/main' && steps.rust-cache-size.outputs.ok == 'true' && steps.rust-cache.outputs.cache-hit != 'true' && steps.rust-cache.outputs.cache-primary-key != ''
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/adblock-jni/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Run targeted Android integration tests only
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testGenericGeckoIncludedDebugUnitTest -PenableAbiSplits --no-build-cache \
+            --tests '*BridgeNativeMetadataTest' --tests '*BridgeCookieChoiceUiTest' \
+            --tests '*BridgeSitePanelLayoutTest' --tests '*BridgeThirdPartyCookiePersistenceTest' --tests '*BridgeThirdPartyCookiesTest'
+      - name: Verify exact test classes and counts
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          root=pathlib.Path('upstream/app/build/test-results/testGenericGeckoIncludedDebugUnitTest')
+          expected={'BridgeNativeMetadataTest':13,'BridgeCookieChoiceUiTest':3,'BridgeSitePanelLayoutTest':1,'BridgeThirdPartyCookiePersistenceTest':2,'BridgeThirdPartyCookiesTest':3}
+          seen={}
+          for p in root.glob('TEST-*.xml'):
+              suite=ET.parse(p).getroot()
+              assert int(suite.attrib.get('failures',0))==0 and int(suite.attrib.get('errors',0))==0
+              for case in suite.iter('testcase'):
+                  if case.find('skipped') is not None: continue
+                  name=case.attrib['classname'].split('.')[-1]
+                  seen[name]=seen.get(name,0)+1
+          for name,count in expected.items():
+              assert seen.get(name)==count,(name,seen)
+              print(name,seen[name],"passed")
+          assert not list(pathlib.Path('upstream/app/build/outputs/apk').rglob('*.apk')), "No APK assembly allowed"
+          PY

@@ -164,8 +164,12 @@ def apply(root, here):
         '''        vb.svSiteSettings.scrollTo(0, 0)
         val bottomMargin = (6 * resources.displayMetrics.density + .5f).toInt()
         showUnder(anchor, resources.getDimensionPixelSize(R.dimen.ds_site_panel_gap), vb.vSiteSettings.firstRow, bottomMargin = bottomMargin)''')
-    patch(panel,'    fun render(state: CurrentTabState) = vb.vSiteSettings.render(state)',
-        '    fun render(state: CurrentTabState) = vb.vSiteSettings.render(state)\n\n    fun refreshCookieMode(host: String, tabIdentity: Int) = vb.vSiteSettings.refreshCookieMode(host, tabIdentity, force = true)')
+    # Prior adaptive/overlay code may wrap the render delegation. Append a
+    # separate event entry point without replacing that existing implementation.
+    panelSource=panel.read_text()
+    lastBrace=panelSource.rfind('}')
+    if lastBrace<0 or panelSource[lastBrace+1:].strip(): raise ValueError('V83 panel class anchor')
+    panel.write_text(panelSource[:lastBrace]+'    fun refreshCookieMode(host: String, tabIdentity: Int) = vb.vSiteSettings.refreshCookieMode(host, tabIdentity, force = true)\n'+panelSource[lastBrace:])
     shell=pkg/'activity/main/TvShell.kt'
     patch(shell,'        vb.vSitePanel.show(vb.vActionBar.anchorOf(BrowserAction.SITE_SETTINGS).view)',
         '        vb.vSitePanel.refreshCookieMode(controller.currentTabState.value.host, controller.currentTabState.value.tabIdentity)\n        vb.vSitePanel.show(vb.vActionBar.anchorOf(BrowserAction.SITE_SETTINGS).view)')

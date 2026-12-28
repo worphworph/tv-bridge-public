@@ -20,6 +20,9 @@ class DetectedHandoffOverlayTest(unittest.TestCase):
         self.assertIn('retryRelatedMaster = false',retry[2])
         self.assertIn('callback.relatedVideoMaster',retry[2])
         self.assertIn('callback.onDetectedVideoUnavailable()',retry[2])
+        self.assertIn('VideoPresentationWatch.Event.DIAGNOSTIC',retry[2])
+        self.assertIn('VideoPresentationWatch.Event.FALLBACK',retry[2])
+        self.assertIn('playbackAdvancing=true',retry[2])
 
 if __name__ == '__main__':
     unittest.main()

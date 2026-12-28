@@ -21,11 +21,6 @@ def apply(root, here):
         ],
         [
             "app/src/main/java/com/phlox/tvwebbrowser/activity/main/TvShell.kt",
-            "            if (!auto) NotificationView.show(vb.rlRoot, R.drawable.ic_video,\n                activity.getString(com.phlox.tvwebbrowser.common.R.string.site_blocked_title))",
-            "            diagnosticTrace?.note(\"blockedBySiteFilter=true\")\n            if (!auto) NotificationView.show(vb.rlRoot, R.drawable.ic_video,\n                activity.getString(com.phlox.tvwebbrowser.common.R.string.site_blocked_title))"
-        ],
-        [
-            "app/src/main/java/com/phlox/tvwebbrowser/activity/main/TvShell.kt",
             "            requireVideo = requiresVideo, allowRelatedRetry = detectedVideo && requiresVideo)",
             "            requireVideo = requiresVideo, allowRelatedRetry = detectedVideo && requiresVideo,\n            trace = diagnosticTrace)"
         ],

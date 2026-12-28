@@ -75,13 +75,20 @@ def apply(root, here):
       ('vb.ivSiteViewChevron, vb.ivPlayerChevron)','vb.ivSiteViewChevron, vb.ivPlayerChevron, vb.ivThirdPartyCookiesChevron)'),
       ('        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }','        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }\n        vb.llThirdPartyCookies.setOnClickListener { callback?.chooseThirdPartyCookies() }'),
       ('        val clearData = if (state.siteDataClearable','''        val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
-        val supported = com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies()
-        val privateMode = cookies.privateMode()
-        val showCookies = variant == Variant.PANEL && cookies.hostKey(state.host) != null
+        renderCookieMode(state.host, com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies(),
+            cookies.privateMode(), cookies.global(context), cookies.choice(context, state.host))
+        val clearData = if (state.siteDataClearable'''),
+      ('val shown = rows.filter { it.visibility == VISIBLE }','val shown = rows.filter { it.visibility == VISIBLE && it.isFocusable }'),
+      ('row == vb.llSiteView || row == vb.llPlayer)','row == vb.llSiteView || row == vb.llPlayer || row == vb.llThirdPartyCookies)')
+    ]: patch(view,old,new)
+    # Explicit render contract used by the real click->store->row integration test.
+    patch(view,'    /** "Connection is secure"', '''    fun renderCookieMode(host: String, supported: Boolean, privateMode: Boolean, global: Boolean,
+                         choice: com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice) {
+        val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
+        val showCookies = variant == Variant.PANEL && cookies.hostKey(host) != null
         BridgeAdaptiveMenus.setVisibility(vb.llThirdPartyCookies, if (showCookies) VISIBLE else GONE)
         BridgeAdaptiveMenus.setVisibility(vb.vThirdPartyCookiesSeparator, vb.llThirdPartyCookies.visibility)
-        val choice = cookies.choice(context, state.host)
-        val effective = cookies.effective(cookies.global(context), choice, privateMode, showCookies)
+        val effective = cookies.effective(global, choice, privateMode, showCookies)
         val policyText = if (effective) R.string.bridge_cookies_allow else R.string.bridge_cookies_block
         val selectedText = when {
             privateMode -> R.string.bridge_cookies_block
@@ -100,10 +107,9 @@ def apply(root, here):
         if (!supported) vb.tvThirdPartyCookiesValue.text = "—"
         vb.llThirdPartyCookies.isEnabled = supported && !privateMode
         vb.llThirdPartyCookies.isFocusable = supported && !privateMode
-        val clearData = if (state.siteDataClearable'''),
-      ('val shown = rows.filter { it.visibility == VISIBLE }','val shown = rows.filter { it.visibility == VISIBLE && it.isFocusable }'),
-      ('row == vb.llSiteView || row == vb.llPlayer)','row == vb.llSiteView || row == vb.llPlayer || row == vb.llThirdPartyCookies)')
-    ]: patch(view,old,new)
+    }
+
+    /** "Connection is secure"''')
     # Preserve compact normal row heights, but do not compress text in a short viewport.
     patch(view,'            Variant.PANEL -> {}','''            Variant.PANEL -> {
                 val rowInset = (4 * resources.displayMetrics.density + .5f).toInt()
@@ -148,22 +154,22 @@ def apply(root, here):
         override fun chooseThirdPartyCookies() {
             val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
             if (!com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies() || cookies.privateMode()) return
-            val site = controller.currentTabState.value.host
-            if (cookies.hostKey(site) == null) return
-            val choices = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice.entries
-            val labels = intArrayOf(R.string.bridge_cookies_inherit, R.string.bridge_cookies_allow, R.string.bridge_cookies_block)
-                .map { activity.getString(it) }.toTypedArray()
-            AlertDialog.Builder(activity).setTitle(R.string.bridge_third_party_cookies)
-                .setSingleChoiceItems(labels, cookies.choice(activity, site).ordinal) { dialog, index ->
-                    val current = controller.currentTabState.value
-                    if (cookies.hostKey(current.host) == cookies.hostKey(site) && !cookies.privateMode() &&
-                        cookies.setChoice(activity, site, choices[index])) {
-                        vb.vSitePanel.render(current)
-                        controller.reload()
-                    } else android.widget.Toast.makeText(activity, R.string.bridge_cookies_save_failed,
-                        android.widget.Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                }.show()
+            val tab = controller.currentTab.value ?: return
+            val target = cookies.hostKey(controller.currentTabState.value.host) ?: return
+            val initial = cookies.choice(activity, target)
+            com.phlox.tvwebbrowser.activity.main.view.BridgeCookieChoiceDialog.show(activity, initial) { selected ->
+                // Persist the host the user actually selected, never a later redirect's host.
+                val saved = !cookies.privateMode() && cookies.setChoice(activity, target, selected)
+                val persisted = cookies.choice(activity, target)
+                val current = controller.currentTabState.value
+                val active = controller.currentTab.value === tab && cookies.hostKey(current.host) == target
+                com.phlox.tvwebbrowser.activity.main.view.BridgeCookieChoiceDialog.record(initial, selected, persisted, saved, active)
+                if (saved && active) {
+                    // The native policy was already reapplied to the actual WebView; update the label now.
+                    vb.vSitePanel.render(current)
+                } else if (!saved) android.widget.Toast.makeText(activity, R.string.bridge_cookies_save_failed,
+                    android.widget.Toast.LENGTH_SHORT).show()
+            }
         }''')
     for locale, strings in {
       'values': {'bridge_third_party_cookies':'Third-party cookies','bridge_cookies_section':'Cookies','bridge_cookies_global_summary':'Allow third-party cookies in normal browsing. Individual sites can override this.','bridge_cookies_private':'Blocked in private profiles','bridge_cookies_unsupported':'Not supported by this engine','bridge_cookies_inherit':'Use global setting','bridge_cookies_global_value':'Global','bridge_cookies_inherited_effect':'Global: %1$s','bridge_cookies_save_failed':'Could not save the site setting','bridge_cookies_allow':'Allow','bridge_cookies_block':'Block'},
@@ -176,3 +182,5 @@ def apply(root, here):
     test.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(Path(here)/'BridgeThirdPartyCookiesTest.kt',test/'BridgeThirdPartyCookiesTest.kt')
     shutil.copyfile(Path(here)/'BridgeSitePanelLayoutTest.kt',test/'BridgeSitePanelLayoutTest.kt')
+    shutil.copyfile(Path(here)/'BridgeCookieChoiceDialog.kt',view.parent/'BridgeCookieChoiceDialog.kt')
+    shutil.copyfile(Path(here)/'BridgeCookieChoiceUiTest.kt',test/'BridgeCookieChoiceUiTest.kt')

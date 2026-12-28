@@ -118,12 +118,15 @@ jobs:
             ~/.cargo/git/db
             rust/adblock-jni/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Run Android tests
+        working-directory: upstream
+        run: ./gradlew :app:testGenericGeckoIncludedDebugUnitTest :app:common:testDebugUnitTest -PenableAbiSplits --no-build-cache
       - name: Build unsigned Android APK
         working-directory: upstream
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleGenericGeckoIncludedDebug -PenableAbiSplits --build-cache
-      - name: Preserve unsigned candidate before Android tests
+      - name: Preserve unsigned candidate before final package verification
         id: preserve
         run: |
           set -euo pipefail
@@ -145,9 +148,6 @@ jobs:
           cp upstream/LICENSE.md diagnostic/UPSTREAM_LICENSE.md
           printf 'UNVERIFIED: do not install or automatically sign. Later tests or verification did not pass.\n' > diagnostic/RECOVERY_STATUS.txt
           (cd diagnostic && sha256sum *.apk > SHA256SUMS)
-      - name: Run Android tests
-        working-directory: upstream
-        run: ./gradlew :app:testGenericGeckoIncludedDebugUnitTest :app:common:testDebugUnitTest -PenableAbiSplits --no-build-cache
       - name: Verify unsigned package and record reproducible provenance
         run: |
           set -euo pipefail
@@ -185,7 +185,7 @@ jobs:
                   assert int(suite.attrib['failures'])==0 and int(suite.attrib['errors'])==0
                   for case in suite.iter('testcase'):
                       if case.find('skipped') is None: passed.add(case.attrib['classname'])
-          for name in ('BridgeCustomFilterPolicyTest','BridgeNativeFilterCommandsTest','BridgeBackgroundThumbnailPolicyTest','BridgeHlsSelectionTest','BridgeVideoMetadataTest','BridgeDrawerEdgeGateTest','BridgeVideoDrawerPaletteTest','BridgeThirdPartyCookiesTest','BridgeThirdPartyCookiePersistenceTest','BridgeSitePanelLayoutTest','BridgeNativeMetadataTest'):
+          for name in ('BridgeCustomFilterPolicyTest','BridgeNativeFilterCommandsTest','BridgeBackgroundThumbnailPolicyTest','BridgeHlsSelectionTest','BridgeVideoMetadataTest','BridgeDrawerEdgeGateTest','BridgeVideoDrawerPaletteTest','BridgeThirdPartyCookiesTest','BridgeThirdPartyCookiePersistenceTest','BridgeSitePanelLayoutTest','BridgeNativeMetadataTest','BridgeCookieChoiceUiTest'):
               assert any(c.endswith('.'+name) for c in passed),name
           PY
           git rev-parse HEAD > candidate/TV_BRIDGE_COMMIT.txt

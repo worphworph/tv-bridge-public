@@ -2015,6 +2015,7 @@ adaptive_shell = replace(adaptive_shell, '    private var renderedTabIdentity: I
         BridgeAdaptiveChrome(activity, controller, AppContext.provideConfig().prefs) { palette ->
             applyBridgeTopBottomPalette(palette)
             applyBridgeMenusPalette(palette)
+            applyBridgeDrawerPalette(palette)
         }
     }
     private var renderedTabIdentity: Int? = null''')
@@ -2103,6 +2104,7 @@ settings_nav_test.write_text(adaptive_nav_test)
 for name in ('BridgeAdaptiveChrome.kt','BridgeAdaptivePalette.kt'):
     (pkg/name).write_bytes((here/name).read_bytes())
 (test_dir/'BridgeAdaptivePaletteTest.kt').write_bytes((here/'BridgeAdaptivePaletteTest.kt').read_bytes())
+(test_dir/'BridgeVideoDrawerPaletteTest.kt').write_bytes((here/'BridgeVideoDrawerPaletteTest.kt').read_bytes())
 for variant, name in [('values','bridge_adaptive_theme.xml'), ('values-pl','bridge_adaptive_theme_pl.xml')]:
     target = root/'app/src/main/res'/variant/'bridge_adaptive_theme.xml'
     target.parent.mkdir(parents=True, exist_ok=True)

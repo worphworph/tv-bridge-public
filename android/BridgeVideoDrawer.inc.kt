@@ -1,3 +1,12 @@
+    // Latest effective palette is retained even when the lazy drawer has not been created.
+    private var bridgeDrawerPalette: BridgeAdaptivePalette? = null
+    private fun applyBridgeDrawerPalette(palette: BridgeAdaptivePalette?) {
+        if (bridgeDrawerPalette == palette) return
+        bridgeDrawerPalette = palette
+        bridgeDrawer?.applyPalette(palette)
+        bridgeEmbedded?.let { BridgeVideoDrawer.paintEmbedded(it, bridgeEmbeddedPlay, bridgeEmbeddedClose, palette) }
+    }
+
     private var bridgeEmbedded: android.widget.LinearLayout? = null
     private val bridgeEmbeddedCursorRenderer by lazy { com.phlox.tvwebbrowser.widgets.cursor.CursorRenderer(activity) }
     private var bridgeEmbeddedPointer: android.graphics.PointF? = null
@@ -83,7 +92,10 @@
                 bridgeEmbeddedHide()
             }
             vb.rlRoot.addView(this, android.widget.RelativeLayout.LayoutParams(size*2,size))
-        }.also { bridgeEmbedded = it }
+        }.also {
+            bridgeEmbedded = it
+            BridgeVideoDrawer.paintEmbedded(it, bridgeEmbeddedPlay, bridgeEmbeddedClose, bridgeDrawerPalette)
+        }
         val lp = tools.layoutParams as android.widget.RelativeLayout.LayoutParams
         if (lp.leftMargin != left || lp.topMargin != top || lp.width != size*2 || lp.height != size) {
             lp.leftMargin = left; lp.topMargin = top; lp.width = size*2; lp.height = size
@@ -259,7 +271,7 @@
                         bridgeDrawer?.setAuto(bridgeDrawerSiteAuto())
                     }
                 },
-                reopen = { bridgeOpenDrawer() })
+                reopen = { bridgeOpenDrawer() }).also { it.applyPalette(bridgeDrawerPalette) }
         }
         bridgeDrawer?.render(bridgeDrawerVideos)
         bridgeDrawerSync()

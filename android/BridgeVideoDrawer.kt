@@ -39,19 +39,66 @@ internal class BridgeVideoDrawer(
     private val toggle: () -> Unit, private val reopen: () -> Unit
 ) {
     private val context = root.context
+    private var palette: BridgeAdaptivePalette? = null
+    // Explicit per-card style bindings only. No view scans or thumbnail tinting.
+    private val rowPaint = ArrayList<() -> Unit>()
     private fun dp(n: Int) = (n * context.resources.displayMetrics.density + .5f).toInt()
     companion object {
         fun themeColor(context: android.content.Context, attr: Int): Int {
             val values = context.obtainStyledAttributes(intArrayOf(attr))
             return try { values.getColor(0, android.graphics.Color.GRAY) } finally { values.recycle() }
         }
+        fun paletteColor(context: android.content.Context, attr: Int, p: BridgeAdaptivePalette?): Int =
+            if (p == null) themeColor(context, attr) else when (attr) {
+                R.attr.tbColorDsBgChrome -> p.toolbar
+                R.attr.tbColorDsControl -> p.button
+                R.attr.tbColorDsInk, R.attr.tbColorDsIcon -> p.text
+                R.attr.tbColorDsInkFaint -> p.secondary
+                R.attr.tbColorDsSelected -> p.accent
+                else -> themeColor(context, attr)
+            }
+        /** The two embedded video buttons use the same exact native shapes as the drawer. */
+        fun paintEmbedded(tools: View, play: View?, close: View?, p: BridgeAdaptivePalette?) {
+            BridgeAdaptiveTopBottom.paintBackground(tools, BridgeAdaptiveTopBottom.Background.GROUP, p)
+            for (control in listOfNotNull(play, close)) {
+                BridgeAdaptiveTopBottom.paintBackground(control, BridgeAdaptiveTopBottom.Background.STANDALONE, p)
+                if (control is TextView) {
+                    val tint = paletteColor(control.context, R.attr.tbColorDsIcon, p)
+                    if (control.currentTextColor != tint) control.setTextColor(tint)
+                }
+            }
+        }
     }
-    private fun color(attr: Int) = themeColor(context, attr)
+    private fun color(attr: Int) = paletteColor(context, attr, palette)
     private fun rounded(fill: Int) = android.graphics.drawable.GradientDrawable().apply {
         setColor(fill)
         cornerRadius = context.resources.getDimension(R.dimen.ds_radius_control)
     }
     private fun focusBackground() = context.getDrawable(R.drawable.ds_icon_button_bg)
+    private fun paintText(view: TextView, attr: Int) {
+        val tint = color(attr)
+        if (view.currentTextColor != tint) view.setTextColor(tint)
+    }
+    private fun bindRowText(view: TextView, attr: Int) {
+        paintText(view, attr)
+        rowPaint.add { paintText(view, attr) }
+    }
+    private fun bindRowRounded(view: View, attr: Int) {
+        val shape = rounded(color(attr))
+        view.background = shape
+        rowPaint.add {
+            val fill = color(attr)
+            if (shape.color?.defaultColor != fill) shape.setColor(fill)
+        }
+    }
+    private fun bindRowControl(view: View) {
+        BridgeAdaptiveTopBottom.paintBackground(view, BridgeAdaptiveTopBottom.Background.STANDALONE, palette)
+        rowPaint.add { BridgeAdaptiveTopBottom.paintBackground(view, BridgeAdaptiveTopBottom.Background.STANDALONE, palette) }
+    }
+    private fun releaseRows() {
+        rowPaint.clear()
+        rows.removeAllViews()
+    }
     private fun button(label: String, action: () -> Unit) = Button(context).apply {
         text = label
         isAllCaps = false
@@ -129,6 +176,38 @@ internal class BridgeVideoDrawer(
             addRule(RelativeLayout.CENTER_VERTICAL)
         })
     }
+    /** Palette-only refresh; never repopulates cards, decodes thumbnails, changes focus or media state. */
+    fun applyPalette(next: BridgeAdaptivePalette?) {
+        if (palette == next) return
+        val previous = palette
+        palette = next
+        val currentBackground = panel.background
+        if (next == null || previous == null || currentBackground == null ||
+            !BridgeAdaptiveMenuDrawables.retint(context, "ds_menu_bg", currentBackground, next, previous)) {
+            val relative = panel.isPaddingRelative
+            val left = panel.paddingLeft; val top = panel.paddingTop
+            val right = panel.paddingRight; val bottom = panel.paddingBottom
+            val start = panel.paddingStart; val end = panel.paddingEnd
+            panel.background = next?.let { BridgeAdaptiveMenuDrawables.themed(context, "ds_menu_bg", it) }
+                ?: context.getDrawable(R.drawable.ds_menu_bg)
+            if (panel.paddingLeft != left || panel.paddingTop != top || panel.paddingRight != right || panel.paddingBottom != bottom) {
+                if (relative) panel.setPaddingRelative(start, top, end, bottom)
+                else panel.setPadding(left, top, right, bottom)
+            }
+        }
+        paintText(title, R.attr.tbColorDsInk)
+        for (control in listOf(dismiss, auto)) {
+            paintText(control, R.attr.tbColorDsInk)
+            BridgeAdaptiveTopBottom.paintBackground(control, BridgeAdaptiveTopBottom.Background.STANDALONE, next)
+        }
+        BridgeAdaptiveTopBottom.paintBackground(edgeTab, BridgeAdaptiveTopBottom.Background.GROUP, next)
+        paintEdge()
+        rowPaint.forEach { it() }
+    }
+    private fun paintEdge() {
+        val tint = if (edgeTab.isSelected) color(R.attr.tbColorDsSelected) else color(R.attr.tbColorDsIcon)
+        edge.setColorFilter(tint)
+    }
     fun render(videos: List<PageVideo>) {
         if (items == videos) return
         items = videos
@@ -136,7 +215,7 @@ internal class BridgeVideoDrawer(
         // A closed drawer retains metadata only, not views or decoded bitmaps.
         // While visible, keep the current cards/focus stable until the next open.
         if (!opened && renderedItems.isNotEmpty()) {
-            rows.removeAllViews()
+            releaseRows()
             renderedItems = emptyList()
         }
     }
@@ -148,7 +227,7 @@ internal class BridgeVideoDrawer(
         val previous = focused?.tag
         selectedOnDown = null
         renderedItems = videos
-        rows.removeAllViews()
+        releaseRows()
         title.text = "Filmy na stronie · " + videos.size
         for (video in videos) {
             val card = LinearLayout(context).apply {
@@ -157,9 +236,10 @@ internal class BridgeVideoDrawer(
                 isClickable = true
                 tag = video.url
                 background = focusBackground()
+                bindRowControl(this)
                 setPadding(dp(8), dp(8), dp(8), dp(8))
                 val preview = android.widget.FrameLayout(context).apply {
-                    background = rounded(color(R.attr.tbColorDsBgChrome))
+                    bindRowRounded(this, R.attr.tbColorDsBgChrome)
                     clipToOutline = true
                 }
                 val bitmap = video.bridgePreview?.let { data ->
@@ -176,7 +256,7 @@ internal class BridgeVideoDrawer(
                     textSize = 12f
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                     setPadding(dp(8), dp(4), dp(8), dp(8))
-                    setTextColor(color(R.attr.tbColorDsInkFaint))
+                    bindRowText(this, R.attr.tbColorDsInkFaint)
                 }, android.widget.FrameLayout.LayoutParams(-1, -1))
                 if (bitmap != null) preview.addView(android.widget.ImageView(context).apply {
                     scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
@@ -186,16 +266,16 @@ internal class BridgeVideoDrawer(
                     text = "▶"
                     textSize = 22f
                     gravity = Gravity.CENTER
-                    setTextColor(color(R.attr.tbColorDsInk))
-                    background = rounded(color(R.attr.tbColorDsControl))
+                    bindRowText(this, R.attr.tbColorDsInk)
+                    bindRowRounded(this, R.attr.tbColorDsControl)
                 }, android.widget.FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
                 val resolution = if ((video.width ?: 0) > 0 && (video.height ?: 0) > 0)
                     "${video.width} × ${video.height}" else null
                 if (resolution != null) preview.addView(TextView(context).apply {
                     text = resolution
                     textSize = 12f
-                    setTextColor(color(R.attr.tbColorDsInk))
-                    background = rounded(color(R.attr.tbColorDsControl))
+                    bindRowText(this, R.attr.tbColorDsInk)
+                    bindRowRounded(this, R.attr.tbColorDsControl)
                     setPadding(dp(6), dp(3), dp(6), dp(3))
                 }, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
                     setMargins(dp(4), dp(4), dp(6), dp(6))
@@ -203,7 +283,7 @@ internal class BridgeVideoDrawer(
                 addView(preview, LinearLayout.LayoutParams(-1, dp(110)))
                 addView(TextView(context).apply {
                     text = ExternalVideoPlayer.title(video)
-                    setTextColor(color(R.attr.tbColorDsInk))
+                    bindRowText(this, R.attr.tbColorDsInk)
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                     textSize = 15f
                     maxLines = 2
@@ -214,7 +294,7 @@ internal class BridgeVideoDrawer(
                     text = if (video.bridgeDrawerVideo == true && ((video.width ?: 0) <= 0 || (video.height ?: 0) <= 0))
                         "Wykryty · metadane niewczytane"
                     else PageVideoRowText.caption(video)
-                    setTextColor(color(R.attr.tbColorDsInkFaint))
+                    bindRowText(this, R.attr.tbColorDsInkFaint)
                     textSize = 12f
                     maxLines = 2
                     ellipsize = android.text.TextUtils.TruncateAt.END
@@ -235,10 +315,9 @@ internal class BridgeVideoDrawer(
         if (auto.text != label) auto.text = label
     }
     fun highlightOffer(highlight: Boolean) {
-        val tint = if (highlight) color(R.attr.tbColorDsSelected) else color(R.attr.tbColorDsIcon)
         if (edgeTab.isSelected != highlight) {
             edgeTab.isSelected = highlight
-            edge.setColorFilter(tint)
+            paintEdge()
         }
     }
     fun edgeVisible(show: Boolean) {
@@ -291,7 +370,7 @@ internal class BridgeVideoDrawer(
         panel.visibility = View.GONE
         panel.alpha = 1f
         // Release all card views and decoded bitmaps as soon as the panel is hidden.
-        rows.removeAllViews()
+        releaseRows()
         renderedItems = emptyList()
         rowsDirty = true
     }

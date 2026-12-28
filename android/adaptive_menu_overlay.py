@@ -49,7 +49,7 @@ def apply(root: Path, here: Path):
     res=root/'app/src/main/res'
     src=root/'app/src/main/java/com/phlox/tvwebbrowser/activity/main'
     styles={x.attrib['name']:x for x in read_xml(res/'values/styles.xml').getroot().findall('style')}
-    drawable_names={'ds_dialog_bg','ds_settings_key_bg','ds_menu_row_bg','ds_icon_button_bg'}
+    drawable_names={'ds_dialog_bg','ds_settings_key_bg','ds_menu_row_bg','ds_icon_button_bg','ds_menu_bg'}
     view_count=0
     # Resolve actual XML declarations and style inheritance at source time, then mark their role(s).
     for name in STATIC+DYNAMIC:

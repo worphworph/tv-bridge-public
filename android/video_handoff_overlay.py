@@ -156,8 +156,8 @@ def apply(root, here):
         ],
         [
             "app/src/main/java/com/phlox/tvwebbrowser/webengine/webview/WebViewWebEngine.kt",
-            "    private fun applySiteView(url: String?): Boolean {\n        if (!changesSiteView(url, hostView)) return false",
-            "    private fun applySiteView(url: String?): Boolean {\n        webView?.setVideoHandoffMode(hostView)\n        if (!changesSiteView(url, hostView)) return false"
+            "    private fun applySiteView(url: String?): Boolean {\n        if (isolatedGenerated) return false\n        if (!changesSiteView(url, hostView)) return false",
+            "    private fun applySiteView(url: String?): Boolean {\n        if (isolatedGenerated) return false\n        webView?.setVideoHandoffMode(hostView)\n        if (!changesSiteView(url, hostView)) return false"
         ],
         [
             "app/common/src/test/java/com/phlox/tvwebbrowser/webengine/HlsPlaylistsTest.kt",

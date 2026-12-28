@@ -773,7 +773,7 @@ observer.observe(doc, { childList: true, subtree: true, attributes: true, attrib
                 (root/'app/src/test/java/com/phlox/tvwebbrowser/activity/main/SettingsNavigatorTest.kt').read_text())
             self.assertIn('coverPage(true)', engage)
             self.assertIn('cancelActiveGestures()', engage)
-            self.assertIn('bridgeEdgeLatched = true', engage)
+            self.assertIn('bridgeEdgeGate.latch()', engage)
             self.assertIn('drawer.edgeVisible(!drawer.opened && !bridgeDrawerOpening)',shell)
             drawer = (a.parent/'BridgeVideoDrawer.kt').read_text()
             passive_ui = drawer.split('fun showPassive()', 1)[1].split('fun engage()', 1)[0]

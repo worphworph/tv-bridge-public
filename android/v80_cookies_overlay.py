@@ -31,14 +31,14 @@ def apply(root, here):
                 if (com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies() && !cookies.privateMode())
                     cookies.setGlobal(context, !cookies.global(context))
             }''')
-    patch(settings,'        if (store.adBlockEnabled) sections += Section(string(R.string.settings_group_filter_lists), filterListRows())','''        val cookiePolicy = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
+    patch(settings,'        if (!tvUi && store.adBlockEnabled) sections += Section(string(R.string.settings_group_filter_lists), filterListRows())','''        val cookiePolicy = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
         val cookieRow = if (com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies()) {
             if (cookiePolicy.privateMode()) Row.Info(Key.THIRD_PARTY_COOKIES, string(R.string.bridge_third_party_cookies), string(R.string.bridge_cookies_private))
             else Row.Toggle(Key.THIRD_PARTY_COOKIES, string(R.string.bridge_third_party_cookies),
                 string(R.string.bridge_cookies_global_summary), cookiePolicy.global(context))
         } else Row.Info(Key.THIRD_PARTY_COOKIES, string(R.string.bridge_third_party_cookies), string(R.string.bridge_cookies_unsupported))
         sections += Section(string(R.string.bridge_cookies_section), listOf(cookieRow))
-        if (store.adBlockEnabled) sections += Section(string(R.string.settings_group_filter_lists), filterListRows())''')
+        if (!tvUi && store.adBlockEnabled) sections += Section(string(R.string.settings_group_filter_lists), filterListRows())''')
     # Reuse exactly the native site-view row design, immediately before Clear site data.
     layout=app/'res/layout/view_site_settings.xml'
     src=layout.read_text()

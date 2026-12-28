@@ -13,7 +13,7 @@ object BridgeMetadataDiagnostics {
     @Synchronized fun nativeRecord(reason:String,requests:Int,bytes:Int,width:Int?,height:Int?,duration:Double?) {
         if(!ENABLED || nativeEvents++>=64)return
         val stage=if(reason.matches(Regex("[a-z_]{1,32}")))reason else "unknown"
-        runCatching { Log.i("BridgeMetadataDiag","native stage="+stage+" requests="+requests.coerceIn(0,2)+
+        runCatching { Log.i("BridgeMetadataDiag","native stage="+stage+" requests="+requests.coerceIn(0,5)+
             " bytes="+bytes.coerceIn(0,524288)+" probe="+(width?:-1)+"x"+(height?:-1)+
             " probeDuration="+(duration?.toLong()?:-1)) }
     }

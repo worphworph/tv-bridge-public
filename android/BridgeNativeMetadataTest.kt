@@ -41,7 +41,7 @@ class BridgeNativeMetadataTest {
         assertNull(m.parse(BridgeNativeMetadata.Range(prefix+moov(true),0,1000000)){null})
         assertNull(m.parse(BridgeNativeMetadata.Range(byteArrayOf(1,2,3),0,1000000)){null})
     }
-    @Test fun validatesOnlyBoundedPartialResponseAndNeverFollowsRedirects() {
+    @Test fun validatesOnlyBoundedPartialResponseAndRejectsRedirectAsData() {
         val headers=mapOf("content-range" to "bytes 0-262143/900000","content-length" to "262144")
         assertEquals(262144 to 900000L,m.validatedRange(206,headers,0))
         assertNull(m.validatedRange(200,headers,0));assertNull(m.validatedRange(302,headers,0))
@@ -52,9 +52,59 @@ class BridgeNativeMetadataTest {
         assertNull(m.validatedRange(206,headers+("transfer-encoding" to "chunked"),0))
         assertNull(m.validatedRange(206,headers+("content-encoding" to "gzip"),0))
     }
+    @Test fun ordinaryRedirectsResolveExactLocationAndRejectDowngradeOrCredentials() {
+        val base=m.target("http://media.example/a/movie.mp4?old=1")!!
+        val next=m.redirected(base,"https://cdn.example/v.mp4?token=x%2Bz")!!
+        assertTrue(next.secure);assertEquals(443,next.port)
+        assertEquals("/v.mp4?token=x%2Bz",next.path)
+        assertEquals("/a/next.mp4",m.redirected(base,"next.mp4")!!.path)
+        assertEquals("/a/movie.mp4?new=2",m.redirected(base,"?new=2")!!.path)
+        assertEquals("cdn.example",m.redirected(base,"//cdn.example/next")!!.host)
+        assertNull(m.redirected(next,"http://cdn.example/v.mp4"))
+        assertNull(m.redirected(base,"https://user@cdn.example/v.mp4"))
+        assertNull(m.redirected(base,"http://example.local/v.mp4"))
+        assertNull(m.redirected(base,"https://cdn.example:8443/v.mp4"))
+        assertNull(m.redirected(base,"file:///private/data"))
+        for(status in listOf(301,302,303,307,308))assertTrue(m.followable(status))
+        for(status in listOf(200,206,300,304,305,309))assertFalse(m.followable(status))
+    }
+    @Test fun redirectFlowReusesVerifiedFinalTargetForSecondRangeAndPreservesOffsets() {
+        val initial=m.target("http://media.example/possibly.mp4")!!
+        val flow=BridgeNativeMetadata.RedirectFlow(initial)
+        val calls=ArrayList<Pair<String,Long>>()
+        val first=flow.range(0){target,offset ->
+            calls.add(target.uri.toString() to offset)
+            if(calls.size==1)BridgeNativeMetadata.Reply.Redirect("https://cdn.example/video.mp4?q=a%2Bb")
+            else BridgeNativeMetadata.Reply.Data(BridgeNativeMetadata.Range(byteArrayOf(1),offset,900000))
+        }
+        val second=flow.range(300000){target,offset ->
+            calls.add(target.uri.toString() to offset)
+            BridgeNativeMetadata.Reply.Data(BridgeNativeMetadata.Range(byteArrayOf(2),offset,900000))
+        }
+        assertEquals(0L,first.offset);assertEquals(300000L,second.offset)
+        assertEquals(listOf("http://media.example/possibly.mp4" to 0L,
+            "https://cdn.example/video.mp4?q=a%2Bb" to 0L,
+            "https://cdn.example/video.mp4?q=a%2Bb" to 300000L),calls)
+        assertEquals("budget",runCatching {flow.range(400000){_,_->fail("third request");throw Exception()}}.exceptionOrNull()?.message)
+    }
+    @Test fun redirectBudgetIsSharedAcrossBothRangesAndLoopsRefused() {
+        val start=m.target("http://media.example/1")!!
+        val two=m.target("https://media.example/2")!!
+        val three=m.target("https://media.example/3")!!
+        val four=m.target("https://media.example/4")!!
+        val five=m.target("https://media.example/5")!!
+        val tracker=BridgeNativeMetadata.RedirectTracker()
+        tracker.begin(start);assertNull(tracker.accept(two))
+        assertEquals("redirect_loop",tracker.accept(two))
+        assertNull(tracker.accept(three))
+        tracker.begin(three) // second range starts from the verified final URL
+        assertNull(tracker.accept(four))
+        assertEquals("redirect_limit",tracker.accept(five))
+        assertEquals(5,m.MAX_REQUESTS)
+    }
     @Test fun exactTargetPublicAddressAndCancellationGates() {
         assertEquals("/movie.mp4?token=abc%2Bxyz",m.target("http://media.example/movie.mp4?token=abc%2Bxyz")!!.path)
-        assertNull(m.target("https://media.example/movie.mp4"))
+        assertTrue(m.target("https://media.example/movie.mp4")!!.secure)
         assertNull(m.target("http://user@media.example/movie.mp4"))
         assertNull(m.target("http://media.example:8080/movie.mp4"))
         assertNull(m.target("http://media.local/movie.mp4"))

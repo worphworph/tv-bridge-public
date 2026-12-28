@@ -25,6 +25,11 @@ import java.net.Socket
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.Executor
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.SNIHostName
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -34,19 +39,24 @@ import kotlin.coroutines.resume
 /** Only bounded MP4 metadata ranges from the exact already detected public HTTP file. */
 object BridgeNativeMetadata {
     const val LIMIT = 256 * 1024
-    private const val TIMEOUT = 6500L
-    data class Target(val host: String, val path: String, val uri: URI)
+    private const val TIMEOUT = 8500L
+    const val MAX_REDIRECTS = 3
+    const val MAX_REQUESTS = 2 + MAX_REDIRECTS
+    data class Target(val host: String, val path: String, val uri: URI) {
+        val secure get() = uri.scheme == "https"
+        val port get() = if(secure)443 else 80
+    }
     data class Range(val bytes: ByteArray, val offset: Long, val total: Long)
     data class Info(val width: Int, val height: Int, val duration: Double?)
     data class Outcome(val reason: String, val info: Info?, val bytes: Int, val requests: Int)
-    private class Refused(val reason: String) : Exception()
+    private class Refused(val reason: String) : Exception(reason)
     private fun refuse(reason: String): Nothing = throw Refused(reason)
 
     fun target(url: String): Target? = runCatching {
         val u = URI(url)
         val host = u.host?.lowercase(Locale.ROOT) ?: return null
-        if (u.scheme != "http" || u.userInfo != null || u.fragment != null ||
-            (u.port != -1 && u.port != 80) || !host.contains('.') || host.length > 253 ||
+        if (u.scheme !in setOf("http","https") || u.userInfo != null || u.fragment != null ||
+            (u.port != -1 && u.port != (if(u.scheme=="https")443 else 80)) || !host.contains('.') || host.length > 253 ||
             host.endsWith(".local") || host.endsWith(".localhost") || host.endsWith(".internal") ||
             host.endsWith(".home.arpa") || !host.matches(Regex("[a-z0-9.-]+"))) return null
         val path = u.rawPath.orEmpty().ifEmpty { "/" } + (u.rawQuery?.let { "?"+it } ?: "")
@@ -155,14 +165,25 @@ object BridgeNativeMetadata {
         }
         return null
     }
-    private suspend fun resolve(network:Network,host:String):List<InetAddress> = suspendCancellableCoroutine { done ->
-        val signal=CancellationSignal()
-        done.invokeOnCancellation { signal.cancel() }
-        DnsResolver.getInstance().query(network,host,DnsResolver.TYPE_A,DnsResolver.FLAG_NO_RETRY,
-            Executor { it.run() },signal,object:DnsResolver.Callback<List<InetAddress>>{
-                override fun onAnswer(answer:List<InetAddress>,rcode:Int){if(done.isActive)done.resume(if(rcode==0)answer else emptyList())}
-                override fun onError(error:DnsResolver.DnsException){if(done.isActive)done.resume(emptyList())}
-            })
+    fun redirected(current:Target,location:String):Target? = runCatching {
+        if(location.length>8192 || location.any{it.code !in 33..126})return null
+        val resolved=if(location.startsWith('?')) current.uri.scheme+"://"+current.uri.rawAuthority+
+            current.uri.rawPath.orEmpty().ifEmpty{"/"}+location else current.uri.resolve(URI(location)).toString()
+        val next=target(resolved)?:return null
+        if(current.secure && !next.secure)return null
+        next
+    }.getOrNull()
+    fun followable(status:Int)=status in setOf(301,302,303,307,308)
+    class RedirectTracker {
+        private var hops=0
+        private val visited=HashSet<URI>()
+        fun begin(at:Target){visited.clear();visited.add(at.uri.normalize())}
+        fun accept(next:Target):String? {
+            if(hops>=MAX_REDIRECTS)return "redirect_limit"
+            if(!visited.add(next.uri.normalize()))return "redirect_loop"
+            hops++
+            return null
+        }
     }
     fun remainingMs(cancelled:Boolean,deadlineNanos:Long,nowNanos:Long):Int? {
         if(cancelled)return null
@@ -170,23 +191,93 @@ object BridgeNativeMetadata {
         if(left<=0)return null
         return minOf(left,2000).toInt().coerceAtLeast(1)
     }
-    private class Session(val network:Network,val target:Target,val address:InetAddress,
-                          val socket:AtomicReference<Socket?>,val deadline:Long,val cancelled:AtomicBoolean,
-                          val requests:AtomicInteger,val bytes:AtomicInteger){
-        private fun remaining():Int {
-            return remainingMs(cancelled.get(),deadline,System.nanoTime()) ?: refuse(if(cancelled.get())"cancelled" else "timeout")
+    sealed interface Reply {
+        data class Data(val range:Range):Reply
+        data class Redirect(val location:String):Reply
+    }
+    class RedirectFlow(initial:Target) {
+        private var current=initial
+        private val tracker=RedirectTracker()
+        private var ranges=0
+        fun range(start:Long,request:(Target,Long)->Reply):Range {
+            if(ranges++>=2 || start<0 || start>Long.MAX_VALUE-LIMIT)refuse("budget")
+            tracker.begin(current)
+            while(true){
+                when(val reply=request(current,start)){
+                    is Reply.Data -> return reply.range
+                    is Reply.Redirect -> {
+                        val next=redirected(current,reply.location)?:refuse("redirect_target")
+                        tracker.accept(next)?.let(::refuse)
+                        current=next
+                    }
+                }
+            }
         }
-        fun range(start:Long):Range {
-            if(requests.get()>=2 || start<0 || start>Long.MAX_VALUE-LIMIT)refuse("budget")
+    }
+    private class Session(val manager:ConnectivityManager,val network:Network,initial:Target,
+                          val socket:AtomicReference<Socket?>,val deadline:Long,val cancelled:AtomicBoolean,
+                          val requests:AtomicInteger,val bytes:AtomicInteger,
+                          val dnsSignal:AtomicReference<CancellationSignal?>,val dnsLatch:AtomicReference<CountDownLatch?>){
+        private val flow=RedirectFlow(initial)
+        private fun remaining():Int =
+            remainingMs(cancelled.get(),deadline,System.nanoTime()) ?: refuse(if(cancelled.get())"cancelled" else "timeout")
+        private fun resolve(target:Target):InetAddress{
             remaining()
-            requests.incrementAndGet()
-            val sock=network.socketFactory.createSocket()
-            socket.set(sock)
+            if(manager.activeNetwork!=network)refuse("network_changed")
+            if(!target.secure && !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(target.host))refuse("cleartext_blocked")
+            if(AppProxy.current!=null || runCatching{ProxySelector.getDefault()?.select(target.uri)?.any{it.type()!=Proxy.Type.DIRECT}==true}.getOrDefault(true))refuse("proxy")
+            // Validate every DNS answer and pin the actual socket connect to one public address.
+            val signal=CancellationSignal();val latch=CountDownLatch(1)
+            val addresses=AtomicReference<List<InetAddress>>(emptyList())
+            dnsSignal.set(signal);dnsLatch.set(latch)
             try{
                 remaining()
-                sock.connect(InetSocketAddress(address,80),remaining())
-                sock.soTimeout=remaining()
-                val request="GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nRange: bytes="+start+"-"+(start+LIMIT-1)+"\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+                DnsResolver.getInstance().query(network,target.host,DnsResolver.TYPE_A,DnsResolver.FLAG_NO_RETRY,
+                    Executor{it.run()},signal,object:DnsResolver.Callback<List<InetAddress>>{
+                        override fun onAnswer(answer:List<InetAddress>,rcode:Int){
+                            if(rcode==0)addresses.set(answer);latch.countDown()
+                        }
+                        override fun onError(error:DnsResolver.DnsException){latch.countDown()}
+                    })
+                if(!latch.await(remaining().toLong(),TimeUnit.MILLISECONDS))refuse("dns_timeout")
+                remaining()
+                val result=addresses.get()
+                if(result.isEmpty() || result.any{!publicIpv4(it)})refuse("address_rejected")
+                if(manager.activeNetwork!=network)refuse("network_changed")
+                return result.first()
+            }finally{
+                dnsSignal.compareAndSet(signal,null);dnsLatch.compareAndSet(latch,null)
+                runCatching{signal.cancel()}
+            }
+        }
+        fun range(start:Long):Range = flow.range(start){target,offset ->
+            if(requests.get()>=MAX_REQUESTS)refuse("budget")
+            val address=resolve(target)
+            request(target,address,offset)
+        }
+        private fun request(target:Target,address:InetAddress,start:Long):Reply {
+            remaining();requests.incrementAndGet()
+            val raw=network.socketFactory.createSocket()
+            var sock:Socket=raw
+            socket.set(raw)
+            try{
+                remaining()
+                raw.connect(InetSocketAddress(address,target.port),remaining())
+                raw.soTimeout=remaining()
+                if(target.secure){
+                    // Platform trust, hostname verification, and SNI on the pinned connection.
+                    // No trust-manager override and no unverified fallback.
+                    val tls=(SSLSocketFactory.getDefault() as SSLSocketFactory)
+                        .createSocket(raw,target.host,target.port,true) as SSLSocket
+                    sock=tls;socket.set(tls)
+                    tls.useClientMode=true
+                    val params=tls.sslParameters
+                    params.endpointIdentificationAlgorithm="HTTPS"
+                    if(!target.host.matches(Regex("[0-9.]+")))params.serverNames=listOf(SNIHostName(target.host))
+                    tls.sslParameters=params
+                    tls.soTimeout=remaining();tls.startHandshake()
+                }
+                val request="GET "+target.path+" HTTP/1.1\\r\\nHost: "+target.host+"\\r\\nRange: bytes="+start+"-"+(start+LIMIT-1)+"\\r\\nAccept-Encoding: identity\\r\\nConnection: close\\r\\n\\r\\n"
                 sock.getOutputStream().apply{write(request.toByteArray(Charsets.US_ASCII));flush()}
                 val input=BufferedInputStream(sock.getInputStream())
                 var headerBytes=0
@@ -201,22 +292,23 @@ object BridgeNativeMetadata {
                         out.write(c)
                     }
                     val text=out.toString("US-ASCII")
-                    if(!text.endsWith("\r"))refuse("headers")
+                    if(!text.endsWith("\\r"))refuse("headers")
                     return text.dropLast(1)
                 }
-                val status=Regex("HTTP/1\\.[01] (\\d{3})(?: .*)?").matchEntire(line())?.groupValues?.get(1)?.toInt()?:refuse("http")
-                if(status in 300..399)refuse("redirect")
-                if(status!=206)refuse("range_refused")
+                val status=Regex("HTTP/1\\\\.[01] (\\\\d{3})(?: .*)?").matchEntire(line())?.groupValues?.get(1)?.toInt()?:refuse("http")
                 val headers=HashMap<String,String>()
                 while(true){
                     val line=line();if(line.isEmpty())break
                     val colon=line.indexOf(':');if(colon<=0)refuse("headers")
                     val key=line.substring(0,colon).lowercase(Locale.ROOT)
                     val value=line.substring(colon+1).trim()
-                    if(key in setOf("content-range","content-length","content-encoding","transfer-encoding")){
+                    if(key in setOf("location","content-range","content-length","content-encoding","transfer-encoding")){
                         if(headers.put(key,value)!=null)refuse("headers")
                     }
                 }
+                if(followable(status))return Reply.Redirect(headers["location"]?:refuse("redirect_location"))
+                if(status in 300..399)refuse("redirect_status")
+                if(status!=206)refuse("range_refused")
                 val (length,total)=validatedRange(status,headers,start)?:refuse("range_unverified")
                 val data=ByteArray(length);var n=0
                 while(n<length){
@@ -225,17 +317,25 @@ object BridgeNativeMetadata {
                     if(got<=0)refuse("range_truncated")
                     n+=got;bytes.addAndGet(got)
                 }
-                return Range(data,start,total)
-            }finally{socket.compareAndSet(sock,null);runCatching{sock.close()}}
+                return Reply.Data(Range(data,start,total))
+            }catch(e:javax.net.ssl.SSLException){refuse("tls_denied")}
+            finally{socket.compareAndSet(sock,null);runCatching{sock.close()};runCatching{raw.close()}}
         }
     }
-    private suspend fun read(network:Network,target:Target,address:InetAddress,deadline:Long,requests:AtomicInteger,bytes:AtomicInteger):Outcome=
+    private suspend fun read(manager:ConnectivityManager,network:Network,target:Target,deadline:Long,requests:AtomicInteger,bytes:AtomicInteger):Outcome=
         suspendCancellableCoroutine { done ->
             val socket=AtomicReference<Socket?>()
+            val dnsSignal=AtomicReference<CancellationSignal?>()
+            val dnsLatch=AtomicReference<CountDownLatch?>()
             val cancelled=AtomicBoolean(false)
-            done.invokeOnCancellation { cancelled.set(true); runCatching { socket.getAndSet(null)?.close() } }
+            done.invokeOnCancellation {
+                cancelled.set(true)
+                runCatching{dnsSignal.getAndSet(null)?.cancel()}
+                dnsLatch.getAndSet(null)?.countDown()
+                runCatching{socket.getAndSet(null)?.close()}
+            }
             Dispatchers.IO.dispatch(EmptyCoroutineContext,Runnable{
-                val session=Session(network,target,address,socket,deadline,cancelled,requests,bytes)
+                val session=Session(manager,network,target,socket,deadline,cancelled,requests,bytes,dnsSignal,dnsLatch)
                 if(!done.isActive)return@Runnable
                 val result=try{
                     val first=session.range(0);val info=parse(first){ offset -> if(!done.isActive)null else session.range(offset) }
@@ -247,7 +347,7 @@ object BridgeNativeMetadata {
         }
     suspend fun probe(context:Context,video:PageVideo):Outcome{
         val target=target(video.url)?:return Outcome("source_ineligible",null,0,0)
-        if(video.kind!=PageVideo.Kind.FILE || video.bridgeDrawerVideo!=true ||
+        if(target.secure || video.kind!=PageVideo.Kind.FILE || video.bridgeDrawerVideo!=true ||
             video.bridgeMetadata?.status!="skip_mixed_content")return Outcome("source_ineligible",null,0,0)
         if(Build.VERSION.SDK_INT<29)return Outcome("dns_unsupported",null,0,0)
         if(!NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(target.host))return Outcome("cleartext_blocked",null,0,0)
@@ -258,10 +358,7 @@ object BridgeNativeMetadata {
         val deadline=System.nanoTime()+TIMEOUT*1_000_000
         val requests=AtomicInteger(0);val bytes=AtomicInteger(0)
         return withTimeoutOrNull(TIMEOUT){
-            val addresses=resolve(network,target.host)
-            if(addresses.isEmpty() || addresses.any{!publicIpv4(it)})Outcome("address_rejected",null,0,0)
-            else if(manager.activeNetwork!=network)Outcome("network_changed",null,0,0)
-            else read(network,target,addresses.first(),deadline,requests,bytes)
+            read(manager,network,target,deadline,requests,bytes)
         }?:Outcome("timeout",null,bytes.get(),requests.get())
     }
 }

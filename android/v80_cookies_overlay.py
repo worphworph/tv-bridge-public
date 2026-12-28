@@ -96,6 +96,44 @@ def apply(root, here):
       ('val shown = rows.filter { it.visibility == VISIBLE }','val shown = rows.filter { it.visibility == VISIBLE && it.isFocusable }'),
       ('row == vb.llSiteView || row == vb.llPlayer)','row == vb.llSiteView || row == vb.llPlayer || row == vb.llThirdPartyCookies)')
     ]: patch(view,old,new)
+    # Preserve compact normal row heights, but do not compress text in a short viewport.
+    patch(view,'            Variant.PANEL -> {}','''            Variant.PANEL -> {
+                val rowInset = (4 * resources.displayMetrics.density + .5f).toInt()
+                val bottomInset = (6 * resources.displayMetrics.density + .5f).toInt()
+                setPaddingRelative(paddingStart, paddingTop, paddingEnd, paddingBottom + bottomInset)
+                for (row in rows) {
+                    row.minimumHeight = px(R.dimen.ds_panel_row_height)
+                    row.updateLayoutParams { height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT }
+                    row.setPaddingRelative(row.paddingStart, rowInset, row.paddingEnd, rowInset)
+                }
+            }''')
+    # A wrap-content ScrollView retains the exact natural height when space is
+    # available and measures its contents without squeezing the last rows when not.
+    panelLayout=app/'res/layout/view_site_panel.xml'
+    tree=ET.parse(panelLayout,parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    rootView=tree.getroot()
+    original=next(e for e in rootView if e.attrib.get(A+'id')=='@+id/vSiteSettings')
+    pos=list(rootView).index(original)
+    wrapper=ET.Element('ScrollView',{
+        A+'id':'@+id/svSiteSettings',A+'layout_width':original.attrib[A+'layout_width'],
+        A+'layout_height':'wrap_content',A+'background':original.attrib.pop(A+'background'),
+        A+'elevation':original.attrib.pop(A+'elevation'),A+'clickable':'true',
+        A+'focusable':'false',A+'descendantFocusability':'afterDescendants',
+        A+'fillViewport':'false',A+'clipToOutline':'true',A+'scrollbars':'none',
+        A+'overScrollMode':'never'})
+    original.attrib[A+'layout_width']='match_parent'
+    # Move adaptive background binding onto the wrapper with its original drawable.
+    for tag in list(original):
+        if tag.tag=='tag' and tag.attrib.get(A+'id')=='@id/bridge_adaptive_menu_roles':
+            original.remove(tag);wrapper.append(tag)
+    rootView.remove(original);wrapper.append(original);rootView.insert(pos,wrapper)
+    tree.write(panelLayout,encoding='utf-8',xml_declaration=True)
+    panel=pkg/'activity/main/view/SitePanelView.kt'
+    patch(panel,'override val panel: View get() = vb.vSiteSettings','override val panel: View get() = vb.svSiteSettings')
+    patch(panel,'        showUnder(anchor, resources.getDimensionPixelSize(R.dimen.ds_site_panel_gap), vb.vSiteSettings.firstRow)',
+        '''        vb.svSiteSettings.scrollTo(0, 0)
+        val bottomMargin = (6 * resources.displayMetrics.density + .5f).toInt()
+        showUnder(anchor, resources.getDimensionPixelSize(R.dimen.ds_site_panel_gap), vb.vSiteSettings.firstRow, bottomMargin = bottomMargin)''')
     shell=pkg/'activity/main/TvShell.kt'
     patch(shell,'        override fun chooseSitePlayer() = this@TvShell.chooseSitePlayer()','''        override fun chooseSitePlayer() = this@TvShell.chooseSitePlayer()
 
@@ -129,3 +167,4 @@ def apply(root, here):
     test=Path(root)/'app/src/test/java/com/phlox/tvwebbrowser/webengine/webview'
     test.mkdir(parents=True,exist_ok=True)
     shutil.copyfile(Path(here)/'BridgeThirdPartyCookiesTest.kt',test/'BridgeThirdPartyCookiesTest.kt')
+    shutil.copyfile(Path(here)/'BridgeSitePanelLayoutTest.kt',test/'BridgeSitePanelLayoutTest.kt')

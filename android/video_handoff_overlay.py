@@ -56,8 +56,8 @@ def apply(root, here):
         ],
         [
             "app/src/main/java/com/phlox/tvwebbrowser/webengine/webview/WebViewMediaControls.kt",
-            "                                    private val onMediaVideoChanged: (PageVideoMatch) -> Unit) {",
-            "                                    private val onMediaVideoChanged: (PageVideoMatch) -> Unit,\n                                    private val videoHandoffEnabled: () -> Boolean = { false }) {"
+            "                                    private val onMediaVideoChanged: (PageVideoMatch) -> Unit, private val enableBridges: Boolean = true) {",
+            "                                    private val onMediaVideoChanged: (PageVideoMatch) -> Unit,\n                                    private val enableBridges: Boolean = true,\n                                    private val videoHandoffEnabled: () -> Boolean = { false }) {"
         ],
         [
             "app/src/main/java/com/phlox/tvwebbrowser/webengine/webview/WebViewMediaControls.kt",
@@ -71,8 +71,8 @@ def apply(root, here):
         ],
         [
             "app/src/main/java/com/phlox/tvwebbrowser/webengine/webview/WebViewEx.kt",
-            "    private val mediaControls = WebViewMediaControls(this, WebViewProfiles.cookieManager(profile), { callback.onMediaStateChanged(it) },\n        { callback.onPageVideosChanged(it) }, { callback.onMediaVideoChanged(it) })",
-            "    private var bridgeSiteView = SiteView.MOBILE\n    private val mediaControls = WebViewMediaControls(this, WebViewProfiles.cookieManager(profile), { callback.onMediaStateChanged(it) },\n        { callback.onPageVideosChanged(it) }, { callback.onMediaVideoChanged(it) },\n        videoHandoffEnabled = { bridgeSiteView.videoHandoffGuardEnabled })"
+            "    private val mediaControls = WebViewMediaControls(this, WebViewProfiles.cookieManager(profile), { callback.onMediaStateChanged(it) },\n        { callback.onPageVideosChanged(it) }, { callback.onMediaVideoChanged(it) }, !isolatedGenerated)",
+            "    private var bridgeSiteView = SiteView.MOBILE\n    private val mediaControls = WebViewMediaControls(this, WebViewProfiles.cookieManager(profile), { callback.onMediaStateChanged(it) },\n        { callback.onPageVideosChanged(it) }, { callback.onMediaVideoChanged(it) }, !isolatedGenerated,\n        videoHandoffEnabled = { bridgeSiteView.videoHandoffGuardEnabled })"
         ],
         [
             "app/src/main/java/com/phlox/tvwebbrowser/webengine/webview/WebViewEx.kt",

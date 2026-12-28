@@ -2224,4 +2224,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     v79_metadata_overlay.apply(root, here)
     import v79_diagnostics_overlay
     v79_diagnostics_overlay.apply(root, here)
+    import v80_cookies_overlay
+    v80_cookies_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

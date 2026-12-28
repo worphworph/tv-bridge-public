@@ -1,0 +1,115 @@
+"""V80: third-party WebView cookies, global opt-in and exact-host overrides."""
+from pathlib import Path
+import shutil
+
+def apply(root, here):
+    app=Path(root)/'app/src/main'
+    pkg=app/'java/com/phlox/tvwebbrowser'
+    def patch(path, old, new):
+        src=path.read_text()
+        if src.count(old)!=1: raise ValueError('V80 cookie anchor changed: '+str(path)+': '+old[:100])
+        path.write_text(src.replace(old,new,1))
+    web=pkg/'webengine/webview/WebViewEx.kt'
+    patch(web,'    init {\n        with(settings) {','    init {\n        BridgeThirdPartyCookies.bind(this, profile, isolatedGenerated)\n        with(settings) {')
+    patch(web,'    private fun loadBridgeUrl(url: String) {\n        bridgeScriptlets.prepare(url)','    private fun loadBridgeUrl(url: String) {\n        BridgeThirdPartyCookies.applyFor(this, url)\n        bridgeScriptlets.prepare(url)')
+    patch(web,'    override fun reload() {\n        bridgeScriptlets.prepare(url)','    override fun reload() {\n        BridgeThirdPartyCookies.applyFor(this, url)\n        bridgeScriptlets.prepare(url)')
+    patch(web,'    override fun goBack() {\n        val history = copyBackForwardList()','    override fun goBack() {\n        val history = copyBackForwardList()\n        BridgeThirdPartyCookies.applyFor(this, if (history.currentIndex > 0) history.getItemAtIndex(history.currentIndex - 1)?.url else url)')
+    patch(web,'    override fun goForward() {\n        val history = copyBackForwardList()','    override fun goForward() {\n        val history = copyBackForwardList()\n        BridgeThirdPartyCookies.applyFor(this, if (history.currentIndex + 1 < history.size) history.getItemAtIndex(history.currentIndex + 1)?.url else url)')
+    patch(web,'    fun bridgePrepareRestoredPage(url: String) {\n        val restored = Uri.parse(url)','    fun bridgePrepareRestoredPage(url: String) {\n        BridgeThirdPartyCookies.applyFor(this, url)\n        val restored = Uri.parse(url)')
+    patch(web,'                if (request.isForMainFrame) bridgeScriptlets.prepare(url)','                if (request.isForMainFrame) {\n                    BridgeThirdPartyCookies.applyFor(this@WebViewEx, url)\n                    bridgeScriptlets.prepare(url)\n                }')
+    patch(web,'                super.onPageStarted(view, url, favicon)','                BridgeThirdPartyCookies.applyFor(this@WebViewEx, url)\n                super.onPageStarted(view, url, favicon)')
+    patch(web,'        val result = super.restoreState(inState)','        BridgeThirdPartyCookies.applyFor(this, null)\n        val result = super.restoreState(inState)\n        BridgeThirdPartyCookies.applyFor(this, url)')
+    shutil.copyfile(Path(here)/'BridgeThirdPartyCookies.kt',web.parent/'BridgeThirdPartyCookies.kt')
+    # Explicit engine capability, no change to Gecko policy or exhaustive enum consumers.
+    factory=Path(root)/'app/common/src/main/java/com/phlox/tvwebbrowser/webengine/WebEngineFactory.kt'
+    patch(factory,'    fun supportsIncognito(): Boolean = selectedProvider()?.callback?.supportsIncognito() == true','    fun supportsThirdPartyCookies(): Boolean = selectedProvider()?.name == "WebView"\n\n    fun supportsIncognito(): Boolean = selectedProvider()?.callback?.supportsIncognito() == true')
+    settings=pkg/'activity/main/SettingsNavigator.kt'
+    patch(settings,'AD_BLOCK, TRACKING_PROTECTION, FILTER_LIST','AD_BLOCK, TRACKING_PROTECTION, THIRD_PARTY_COOKIES, FILTER_LIST')
+    patch(settings,'            Key.TRACKING_PROTECTION -> store.trackingProtection = !store.trackingProtection','''            Key.TRACKING_PROTECTION -> store.trackingProtection = !store.trackingProtection
+            Key.THIRD_PARTY_COOKIES -> {
+                val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
+                if (com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies() && !cookies.privateMode())
+                    cookies.setGlobal(context, !cookies.global(context))
+            }''')
+    patch(settings,'        if (store.adBlockEnabled) sections += Section(string(R.string.settings_group_filter_lists), filterListRows())','''        val cookiePolicy = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
+        val cookieRow = if (com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies()) {
+            if (cookiePolicy.privateMode()) Row.Info(Key.THIRD_PARTY_COOKIES, string(R.string.bridge_third_party_cookies), string(R.string.bridge_cookies_private))
+            else Row.Toggle(Key.THIRD_PARTY_COOKIES, string(R.string.bridge_third_party_cookies),
+                string(R.string.bridge_cookies_global_summary), cookiePolicy.global(context))
+        } else Row.Info(Key.THIRD_PARTY_COOKIES, string(R.string.bridge_third_party_cookies), string(R.string.bridge_cookies_unsupported))
+        sections += Section(string(R.string.bridge_cookies_section), listOf(cookieRow))
+        if (store.adBlockEnabled) sections += Section(string(R.string.settings_group_filter_lists), filterListRows())''')
+    # Reuse exactly the native site-view row design, immediately before Clear site data.
+    layout=app/'res/layout/view_site_settings.xml'
+    src=layout.read_text()
+    start=src.index('    <View\n        style="@style/Widget.TVBro.MenuSeparator"\n        android:id="@+id/vSiteViewSeparator"')
+    end=src.index('    <View\n        style="@style/Widget.TVBro.MenuSeparator"\n        android:id="@+id/vPlayerSeparator"',start)
+    row=src[start:end].replace('SiteView','ThirdPartyCookies').replace('@string/site_view"','@string/bridge_third_party_cookies"').replace('@drawable/ic_site_view','@drawable/ic_lock').replace('@string/site_view_default','@string/bridge_cookies_inherit').replace('tools:text="Desktop"','tools:text="@string/bridge_cookies_block"')
+    anchor='  </LinearLayout>\n\n  <!-- the panel sets Clear site data apart'
+    if src.count(anchor)!=1: raise ValueError('V80 site row anchor')
+    # Static self horizontal focus; runtime rows set vertical navigation.
+    layout.write_text(src.replace(anchor,row+anchor,1))
+    view=pkg/'activity/main/view/SiteSettingsView.kt'
+    patch(view,'        fun chooseSiteView()','        fun chooseSiteView()\n        fun chooseThirdPartyCookies() {}')
+    for old,new in [
+      ('vb.llSiteView, vb.llPlayer, vb.llClearData','vb.llSiteView, vb.llPlayer, vb.llThirdPartyCookies, vb.llClearData'),
+      ('vb.ivSiteView, vb.ivPlayer, vb.ivClearData','vb.ivSiteView, vb.ivPlayer, vb.ivThirdPartyCookies, vb.ivClearData'),
+      ('vb.llSiteViewText, vb.llPlayerText,','vb.llSiteViewText, vb.llPlayerText, vb.llThirdPartyCookiesText,'),
+      ('vb.tvSiteViewTitle, vb.tvPlayerTitle,','vb.tvSiteViewTitle, vb.tvPlayerTitle, vb.tvThirdPartyCookiesTitle,'),
+      ('vb.tvSiteViewCaption, vb.tvPlayerCaption,','vb.tvSiteViewCaption, vb.tvPlayerCaption, vb.tvThirdPartyCookiesCaption,'),
+      ('vb.tvSiteViewValue, vb.tvPlayerValue)','vb.tvSiteViewValue, vb.tvPlayerValue, vb.tvThirdPartyCookiesValue)'),
+      ('vb.ivSiteViewChevron, vb.ivPlayerChevron)','vb.ivSiteViewChevron, vb.ivPlayerChevron, vb.ivThirdPartyCookiesChevron)'),
+      ('        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }','        vb.llPlayer.setOnClickListener { callback?.chooseSitePlayer() }\n        vb.llThirdPartyCookies.setOnClickListener { callback?.chooseThirdPartyCookies() }'),
+      ('        val clearData = if (state.siteDataClearable','''        val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
+        val supported = com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies()
+        val privateMode = cookies.privateMode()
+        val showCookies = variant == Variant.PANEL && cookies.hostKey(state.host) != null
+        vb.llThirdPartyCookies.visibility = if (showCookies) VISIBLE else GONE
+        vb.vThirdPartyCookiesSeparator.visibility = vb.llThirdPartyCookies.visibility
+        val choice = cookies.choice(context, state.host)
+        val effective = cookies.effective(cookies.global(context), choice, privateMode, showCookies)
+        vb.tvThirdPartyCookiesValue.setText(if (effective) R.string.bridge_cookies_allow else R.string.bridge_cookies_block)
+        vb.tvThirdPartyCookiesCaption.setText(when {
+            !supported -> R.string.bridge_cookies_unsupported
+            privateMode -> R.string.bridge_cookies_private
+            choice == com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice.INHERIT -> R.string.bridge_cookies_inherit
+            else -> R.string.site_view_of_site
+        })
+        if (!supported) vb.tvThirdPartyCookiesValue.text = "—"
+        vb.llThirdPartyCookies.isEnabled = supported && !privateMode
+        vb.llThirdPartyCookies.isFocusable = supported && !privateMode
+        val clearData = if (state.siteDataClearable'''),
+      ('val shown = rows.filter { it.visibility == VISIBLE }','val shown = rows.filter { it.visibility == VISIBLE && it.isFocusable }'),
+      ('row == vb.llSiteView || row == vb.llPlayer)','row == vb.llSiteView || row == vb.llPlayer || row == vb.llThirdPartyCookies)')
+    ]: patch(view,old,new)
+    shell=pkg/'activity/main/TvShell.kt'
+    patch(shell,'        override fun chooseSitePlayer() = this@TvShell.chooseSitePlayer()','''        override fun chooseSitePlayer() = this@TvShell.chooseSitePlayer()
+
+        override fun chooseThirdPartyCookies() {
+            val cookies = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies
+            if (!com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies() || cookies.privateMode()) return
+            val site = controller.currentTabState.value.host
+            if (cookies.hostKey(site) == null) return
+            val choices = com.phlox.tvwebbrowser.webengine.webview.BridgeThirdPartyCookies.Choice.entries
+            val labels = intArrayOf(R.string.bridge_cookies_inherit, R.string.bridge_cookies_allow, R.string.bridge_cookies_block)
+                .map { activity.getString(it) }.toTypedArray()
+            AlertDialog.Builder(activity).setTitle(R.string.bridge_third_party_cookies)
+                .setSingleChoiceItems(labels, cookies.choice(activity, site).ordinal) { dialog, index ->
+                    if (controller.currentTabState.value.host == site && !cookies.privateMode()) {
+                        cookies.setChoice(activity, site, choices[index])
+                        vb.vSitePanel.render(controller.currentTabState.value)
+                        controller.reload()
+                    }
+                    dialog.dismiss()
+                }.show()
+        }''')
+    for locale, strings in {
+      'values': {'bridge_third_party_cookies':'Third-party cookies','bridge_cookies_section':'Cookies','bridge_cookies_global_summary':'Allow third-party cookies in normal browsing. Individual sites can override this.','bridge_cookies_private':'Blocked in private profiles','bridge_cookies_unsupported':'Not supported by this engine','bridge_cookies_inherit':'Use global setting','bridge_cookies_allow':'Allow','bridge_cookies_block':'Block'},
+      'values-pl': {'bridge_third_party_cookies':'Ciasteczka stron trzecich','bridge_cookies_section':'Ciasteczka','bridge_cookies_global_summary':'Zezwalaj na ciasteczka stron trzecich w zwykłym trybie. Witryna może mieć własne ustawienie.','bridge_cookies_private':'Zablokowane w trybie prywatnym','bridge_cookies_unsupported':'Silnik nie obsługuje tej opcji','bridge_cookies_inherit':'Ustawienie globalne','bridge_cookies_allow':'Zezwalaj','bridge_cookies_block':'Blokuj'}
+    }.items():
+        path=app/'res'/locale/'strings.xml'
+        extra=''.join('    <string name="'+k+'">'+v+'</string>\n' for k,v in strings.items())
+        patch(path,'</resources>',extra+'</resources>')
+    test=Path(root)/'app/src/test/java/com/phlox/tvwebbrowser/webengine/webview'
+    test.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(Path(here)/'BridgeThirdPartyCookiesTest.kt',test/'BridgeThirdPartyCookiesTest.kt')

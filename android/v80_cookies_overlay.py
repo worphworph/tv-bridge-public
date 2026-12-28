@@ -54,6 +54,14 @@ def apply(root, here):
                 elem.attrib[key]=value.replace('SiteView','ThirdPartyCookies').replace('@string/site_view','@string/bridge_third_party_cookies') if value=='@string/site_view' else value.replace('SiteView','ThirdPartyCookies').replace('@drawable/ic_site_view','@drawable/ic_lock').replace('@string/site_view_default','@string/bridge_cookies_inherit')
                 if value=='Desktop': elem.attrib[key]='@string/bridge_cookies_block'
         rows.append(row)
+    # The upstream Clear-data section had a thick 4dp divider, not a
+    # duplicated cookie divider. Match the exact native single-line role.
+    rootView=tree.getroot()
+    clearDivider=next(e for e in rootView if e.attrib.get(A+'id')=='@+id/vClearDataSeparator')
+    single=copy.deepcopy(next(e for e in rows if e.attrib.get(A+'id')=='@+id/vSiteViewSeparator'))
+    single.attrib[A+'id']='@+id/vClearDataSeparator'
+    position=list(rootView).index(clearDivider)
+    rootView.remove(clearDivider);rootView.insert(position,single)
     tree.write(layout,encoding='utf-8',xml_declaration=True)
     view=pkg/'activity/main/view/SiteSettingsView.kt'
     patch(view,'        fun chooseSiteView()','        fun chooseSiteView()\n        fun chooseThirdPartyCookies() {}')

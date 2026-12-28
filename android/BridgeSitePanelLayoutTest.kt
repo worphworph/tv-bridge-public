@@ -32,6 +32,8 @@ class BridgeSitePanelLayoutTest {
             View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.AT_MOST))
         scroll.layout(0,0,scroll.measuredWidth,scroll.measuredHeight)
         val normal=ctx.resources.getDimensionPixelSize(R.dimen.ds_panel_row_height)
+        assertEquals(body.findViewById<View>(R.id.vSiteViewSeparator).layoutParams.height,
+            body.findViewById<View>(R.id.vClearDataSeparator).layoutParams.height)
         assertTrue(rows.all { it.measuredHeight>=normal })
         assertTrue(body.measuredHeight>scroll.measuredHeight)
         assertTrue(last.bottom<body.measuredHeight)

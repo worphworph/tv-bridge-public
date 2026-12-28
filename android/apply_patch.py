@@ -2214,4 +2214,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     native_ui_workflow_overlay.apply(root, here)
     import site_view_identity_overlay
     site_view_identity_overlay.apply(root, here)
+    import hls_selection_overlay
+    hls_selection_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     # Intentionally do not consume private-runner minutes during review.
-    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || (github.repository == 'worphworph/tv-bridge-public' && github.event.head_commit.message == 'Build approved TV Bridge V72'))
+    if: github.event.repository.private == false && (github.event_name == 'workflow_dispatch' || (github.repository == 'worphworph/tv-bridge-public' && github.event.head_commit.message == 'Build approved TV Bridge V73'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

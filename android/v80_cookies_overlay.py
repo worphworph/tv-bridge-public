@@ -41,14 +41,20 @@ def apply(root, here):
         if (!tvUi && store.adBlockEnabled) sections += Section(string(R.string.settings_group_filter_lists), filterListRows())''')
     # Reuse exactly the native site-view row design, immediately before Clear site data.
     layout=app/'res/layout/view_site_settings.xml'
-    src=layout.read_text()
-    start=src.index('    <View\n        style="@style/Widget.TVBro.MenuSeparator"\n        android:id="@+id/vSiteViewSeparator"')
-    end=src.index('    <View\n        style="@style/Widget.TVBro.MenuSeparator"\n        android:id="@+id/vPlayerSeparator"',start)
-    row=src[start:end].replace('SiteView','ThirdPartyCookies').replace('@string/site_view"','@string/bridge_third_party_cookies"').replace('@drawable/ic_site_view','@drawable/ic_lock').replace('@string/site_view_default','@string/bridge_cookies_inherit').replace('tools:text="Desktop"','tools:text="@string/bridge_cookies_block"')
-    anchor='  </LinearLayout>\n\n  <!-- the panel sets Clear site data apart'
-    if src.count(anchor)!=1: raise ValueError('V80 site row anchor')
-    # Static self horizontal focus; runtime rows set vertical navigation.
-    layout.write_text(src.replace(anchor,row+anchor,1))
+    import copy, xml.etree.ElementTree as ET
+    A='{http://schemas.android.com/apk/res/android}'
+    for prefix, uri in [('android',A[1:-1]),('app','http://schemas.android.com/apk/res-auto'),('tools','http://schemas.android.com/tools')]:
+        ET.register_namespace(prefix,uri)
+    tree=ET.parse(layout,parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True)))
+    rows=next(e for e in tree.getroot().iter() if e.attrib.get(A+'id')=='@+id/llRows')
+    for sourceId in ('vSiteViewSeparator','llSiteView'):
+        row=copy.deepcopy(next(e for e in rows if e.attrib.get(A+'id')=='@+id/'+sourceId))
+        for elem in row.iter():
+            for key,value in list(elem.attrib.items()):
+                elem.attrib[key]=value.replace('SiteView','ThirdPartyCookies').replace('@string/site_view','@string/bridge_third_party_cookies') if value=='@string/site_view' else value.replace('SiteView','ThirdPartyCookies').replace('@drawable/ic_site_view','@drawable/ic_lock').replace('@string/site_view_default','@string/bridge_cookies_inherit')
+                if value=='Desktop': elem.attrib[key]='@string/bridge_cookies_block'
+        rows.append(row)
+    tree.write(layout,encoding='utf-8',xml_declaration=True)
     view=pkg/'activity/main/view/SiteSettingsView.kt'
     patch(view,'        fun chooseSiteView()','        fun chooseSiteView()\n        fun chooseThirdPartyCookies() {}')
     for old,new in [
@@ -64,8 +70,8 @@ def apply(root, here):
         val supported = com.phlox.tvwebbrowser.webengine.WebEngineFactory.supportsThirdPartyCookies()
         val privateMode = cookies.privateMode()
         val showCookies = variant == Variant.PANEL && cookies.hostKey(state.host) != null
-        vb.llThirdPartyCookies.visibility = if (showCookies) VISIBLE else GONE
-        vb.vThirdPartyCookiesSeparator.visibility = vb.llThirdPartyCookies.visibility
+        BridgeAdaptiveMenus.setVisibility(vb.llThirdPartyCookies, if (showCookies) VISIBLE else GONE)
+        BridgeAdaptiveMenus.setVisibility(vb.vThirdPartyCookiesSeparator, vb.llThirdPartyCookies.visibility)
         val choice = cookies.choice(context, state.host)
         val effective = cookies.effective(cookies.global(context), choice, privateMode, showCookies)
         vb.tvThirdPartyCookiesValue.setText(if (effective) R.string.bridge_cookies_allow else R.string.bridge_cookies_block)

@@ -585,7 +585,7 @@ observer.observe(doc, { childList: true, subtree: true, attributes: true, attrib
             about = (a.parent/'SettingsNavigator.kt').read_text()
             self.assertIn('Row.Info(Key.INFO, "TV Bridge V${com.phlox.tvwebbrowser.BuildConfig.VERSION_CODE - 75}",', about)
             self.assertNotIn('Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),', about)
-            self.assertIn('versionName = "3.2.0-tvbridge.56"',g.read_text())
+            self.assertIn('versionName = "3.2.0-tvbridge.57"',g.read_text())
             self.assertIn('geckoview = "162.0.20261204170453"',(root/'gradle/libs.versions.toml').read_text())
             self.assertIn('android-compileSdkMinor = "2"',(root/'gradle/libs.versions.toml').read_text())
             defaults=(a.parent/'BridgeDefaults.kt').read_text()

@@ -239,7 +239,7 @@ app = replace(app, '    override fun onActivityResumed(activity: Activity) {}', 
         if (activity is MainActivity) com.phlox.tvwebbrowser.activity.main.BridgeEngineSelection.showNotice(activity)
     }''')
 s = settings.read_text()
-# Keep the release number visible at the top of About. V75 = Android versionCode 150.
+# Keep the release number visible at the top of About. V76 = Android versionCode 151.
 # The offset preserves the existing sequential TV Bridge release numbering.
 s = replace(s, 'Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),',
     'Row.Info(Key.INFO, "TV Bridge V${com.phlox.tvwebbrowser.BuildConfig.VERSION_CODE - 75}",')
@@ -289,8 +289,8 @@ s = replace(s, '    private fun advancedSections(): List<Section> {\n        val
 ''')
 g = replace(g, '    signingConfigs {', '    packaging { jniLibs { useLegacyPackaging = true } }\n\n    signingConfigs {')
 g = replace(g, 'getByName("debug") {', 'getByName("debug") {\n            signingConfig = null // Public CI builds unsigned; sign separately in a private environment.')
-g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.58"')
-g = replace(g, 'versionCode = 88', 'versionCode = 150')
+g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.59"')
+g = replace(g, 'versionCode = 88', 'versionCode = 151')
 # Use the trusted existing Gecko content-script port, not arbitrary page JS.
 common = root/'app/common/src/main/java/com/phlox/tvwebbrowser/webengine/WebEngine.kt'
 gecko = root/'app/gecko/src/main/java/com/phlox/tvwebbrowser/webengine/gecko/GeckoWebEngine.kt'
@@ -2214,12 +2214,4 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     native_ui_workflow_overlay.apply(root, here)
     import site_view_identity_overlay
     site_view_identity_overlay.apply(root, here)
-    import hls_selection_overlay
-    hls_selection_overlay.apply(root, here)
-    import video_handoff_overlay
-    video_handoff_overlay.apply(root, here)
-    import detected_video_handoff_overlay
-    detected_video_handoff_overlay.apply(root, here)
-    import playback_diagnostics_overlay
-    playback_diagnostics_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

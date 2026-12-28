@@ -54,3 +54,49 @@ test('late result from replaced source is ignored and probes are bounded',async(
     await sleep();
     assert.equal(reports.at(-1)[1],null);
 });
+
+test('visible top-frame deferred FILE is probed even with more than four unrelated frames',async()=>{
+    const v=video(), w=v.ownerDocument.defaultView, url='https://example.test/deferred.mp4', reports=[];
+    w.top=w; w.frames=Array.from({length:8},()=>({}));w.length=w.frames.length;
+    let calls=0;w.fetch=async()=>{calls++;return {status:200,headers:{get:()=>null},
+      body:{getReader:()=>({read:async()=>({done:true}),cancel:async()=>{}})}}};
+    const p=factory((u,r)=>reports.push([u,r]),()=>false);
+    p.beginScan('https://example.test/page');p.observe(v,url,'video/mp4',true);p.finishScan();await sleep();
+    assert.equal(calls,1);assert.equal(reports[0][1].status,'started');assert.equal(reports.at(-1)[1].status,'range_refused');
+});
+test('allowed frame slots are bounded and skip reason is explicit without a network attempt',()=>{
+    const v=video(),w=v.ownerDocument.defaultView,top={frames:Array.from({length:5},()=>({})),length:5};
+    top.frames[4]=w;w.top=top;let calls=0;w.fetch=async()=>{calls++;throw Error('must not fetch')};
+    const reports=[];const p=factory((u,r)=>reports.push(r),()=>false);
+    p.beginScan();p.observe(v,'https://example.test/file.mp4','video/mp4',true);p.finishScan();
+    assert.equal(calls,0);assert.equal(reports.at(-1).id,0);assert.equal(reports.at(-1).status,'skip_frame_budget');
+});
+test('queued candidate starts when first settles without another DOM scan; no duplicate attempts',async()=>{
+    const reports=[],pending=[],a=video(),b=video(),c=video();
+    const urls=['https://example.test/a.mp4','https://example.test/b.mp4','https://example.test/c.mp4'];
+    const p=factory((u,r)=>reports.push([u,r]),()=>false,{fetch:async()=>new Promise(resolve=>pending.push(resolve))});
+    const refused=()=>({status:200,headers:{get:()=>null},body:{getReader:()=>({read:async()=>({done:true}),cancel:async()=>{}})}});
+    p.beginScan('https://example.test/page');[a,b,c].forEach((v,i)=>p.observe(v,urls[i],'video/mp4',true));p.finishScan();
+    assert.equal(pending.length,1);assert.equal(reports.find(x=>x[0]===urls[1])[1].status,'skip_queued');
+    pending[0](refused());await sleep();assert.equal(pending.length,2);
+    pending[1](refused());await sleep();assert.equal(pending.length,2);
+    assert.equal(reports.filter(x=>x[0]===urls[2]).at(-1)[1].status,'skip_budget');
+    p.beginScan('https://example.test/page');[a,b,c].forEach((v,i)=>p.observe(v,urls[i],'video/mp4',true));p.finishScan();
+    assert.equal(pending.length,2);
+    p.beginScan('https://example.test/next');p.observe(c,urls[2],'video/mp4',true);p.finishScan();
+    assert.equal(pending.length,3);pending[2](refused());await sleep();
+});
+test('unknown metadata not actually associated or DRM is never fetched; skip reasons distinguish both',()=>{
+    const reports=[],v=video(),drm=video();drm.mediaKeys={};let calls=0;
+    const p=factory((u,r)=>reports.push(r),()=>false,{fetch:async()=>{calls++;throw Error('must not fetch')}});
+    p.beginScan();p.observe(v,'https://example.test/alt.mp4','video/mp4',false);
+    p.observe(drm,'https://example.test/drm.mp4','video/mp4',true);p.finishScan();
+    assert.equal(calls,0);assert.deepEqual(reports.map(r=>r.status),['skip_not_actual','skip_drm']);
+});
+test('queued exact source is revalidated before any request',async()=>{
+    let active=true,resolveFirst,requests=0;const a=video(),b=video(),reports=[];
+    const p=factory((u,r)=>reports.push(r),()=>false,{fetch:async()=>{requests++;return new Promise(resolve=>{resolveFirst=resolve})}},null,(v)=>v!==b||active);
+    p.beginScan();p.observe(a,'https://example.test/1.mp4','video/mp4',true);p.observe(b,'https://example.test/2.mp4','video/mp4',true);
+    p.finishScan();active=false;resolveFirst({status:200,headers:{get:()=>null},body:{getReader:()=>({read:async()=>({done:true}),cancel:async()=>{}})}});
+    await sleep();assert.equal(requests,1);assert.equal(reports.at(-1).status,'skip_inactive');
+});

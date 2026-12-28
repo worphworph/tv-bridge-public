@@ -1,8 +1,9 @@
 // Display-only metadata. Never changes a media element, player, source, or detection decision.
-function bridgeCreateMetadataProbe(onResult, candidateStillPresent, env, capturedRelated) {
+function bridgeCreateMetadataProbe(onResult, candidateStillPresent, env, capturedRelated, sourceStillCurrent) {
     'use strict';
-    var LIMIT = 256 * 1024, MAX_ATTEMPTS = 2, TIMEOUT = 6500;
-    var serial = 0, attempts = 0, active = null, visible = new Map(), current = new Map();
+    var LIMIT = 256 * 1024, MAX_ATTEMPTS = 2, MAX_DOCUMENT_ATTEMPTS = 6, TIMEOUT = 6500;
+    var serial = 0, attempts = 0, route = null, active = null, visible = new Map(), current = new Map();
+    var attempted = new Map(), reported = new Map(), completed = new Map();
     env = env || {};
     var clock = env.now || function(){ return Date.now(); };
     function boundedNumber(n, max) { return Number.isFinite(n) && n > 0 && n <= max ? n : null; }
@@ -13,55 +14,117 @@ function bridgeCreateMetadataProbe(onResult, candidateStillPresent, env, capture
             height:boundedNumber(value.height,16384), duration:boundedNumber(value.duration,7*86400),
             advertised: value.advertised === true};
     }
+    function report(url, value) {
+        var signature = JSON.stringify(value);
+        if (reported.get(url) === signature) return;
+        if (value === null) reported.delete(url); else reported.set(url,signature);
+        onResult(url,value);
+    }
+    function skip(url, reason) {
+        report(url,{id:0,status:'skip_'+reason,ms:0,bytes:0,requests:0,width:null,height:null,duration:null,advertised:false});
+    }
     function stop(task) { if (task) task.controller.abort(); }
-    function beginScan() { current.clear(); }
-    function observe(v, url, mime, actual) {
-        if (!actual || !url || v.mediaKeys || !v.isConnected ||
-            (v.ownerDocument.visibilityState && v.ownerDocument.visibilityState !== 'visible')) return;
-        var isHls = /(?:\.m3u8(?:[?#]|$)|mpegurl)/i.test(url) || /mpegurl/i.test(mime || '');
-        if (!isHls && /(?:\.mpd(?:[?#]|$)|dash\+xml)/i.test(url + " " + (mime||''))) return;
-        if (v.videoWidth > 0 && v.videoHeight > 0 && Number.isFinite(v.duration) && v.duration > 0) return;
-        var win = v.ownerDocument.defaultView;
-        if (!win) return;
+
+    // Top document is always eligible. Limit concurrent document contexts to the
+    // top plus four descendant slots; unrelated extra frames do not disable top.
+    // WindowProxy identity and indexed frame references only, never cross-origin DOM.
+    function allowedFrame(win) {
         try {
-            // Restrict each page's direct frames; no nested/hidden/background probes.
-            if (!env.fetch && (win.top.length > 4 || (win !== win.top && win.parent !== win.top))) return;
+            var root=win.top;
+            if (!root) return false;
+            if (win===root) return true;
+            var queue=[{w:root,depth:0}], slots=0;
+            while(queue.length && slots<4) {
+                var node=queue.shift();
+                if (node.depth>=2) continue;
+                for(var i=0,n=Math.min(node.w.length,4-slots);i<n;i++) {
+                    var child=node.w.frames[i]; slots++;
+                    if(child===win) return true;
+                    if(child) queue.push({w:child,depth:node.depth+1});
+                }
+            }
+            return false;
+        } catch (_) { return false; }
+    }
+    function beginScan(page) {
+        // Budget refresh only on a real route change, never visibility toggles
+        // or repeated scanning; document cap remains absolute even on SPA churn.
+        if (typeof page==='string' && page!==route) { route=page; attempts=0; }
+        current.clear();
+    }
+    function observe(v, url, mime, actual) {
+        if (!url) return;
+        var existing=current.get(url);
+        if (existing && !existing.reason) return;
+        function denied(reason) { if (!existing) current.set(url,{video:v,reason:reason}); }
+        if (!actual) return denied('not_actual');
+        if (v.mediaKeys) return denied('drm');
+        if (!v.isConnected) return denied('disconnected');
+        if (v.ownerDocument.visibilityState && v.ownerDocument.visibilityState !== 'visible') return denied('hidden');
+        var isHls = /(?:\\.m3u8(?:[?#]|$)|mpegurl)/i.test(url) || /mpegurl/i.test(mime || '');
+        if (!isHls && /(?:\\.mpd(?:[?#]|$)|dash\\+xml)/i.test(url + " " + (mime||''))) return denied('unsupported');
+        if (v.videoWidth > 0 && v.videoHeight > 0 && Number.isFinite(v.duration) && v.duration > 0) return denied('dom_known');
+        var win = v.ownerDocument.defaultView;
+        if (!win) return denied('no_window');
+        try {
+            if (!env.fetch && !allowedFrame(win)) return denied('frame_budget');
             var target = new URL(url, win.location.href);
-            if (!/^https?:$/.test(target.protocol) || target.username || target.password || target.hash) return;
-            if (win.location.protocol === 'https:' && target.protocol !== 'https:') return;
+            if (!/^https?:$/.test(target.protocol) || target.username || target.password || target.hash) return denied('scheme');
+            if (win.location.protocol === 'https:' && target.protocol !== 'https:') return denied('mixed_content');
             // Firefox MV2 extension fetch is privileged: only content.fetch uses page principal.
             var pageFetch = env.fetch || (typeof content !== 'undefined' && content && typeof content.fetch === 'function'
-                ? content.fetch.bind(content) : (win.wrappedJSObject ? null : win.fetch.bind(win)));
-            if (!pageFetch) return;
-            current.set(url, {video:v,url:target.href,fetch:pageFetch,hls:isHls,
+                ? content.fetch.bind(content) : (win.wrappedJSObject ? null : (typeof win.fetch==='function'?win.fetch.bind(win):null)));
+            if (!pageFetch) return denied('no_page_fetch');
+            current.set(url, {video:v,url:target.href,fetch:pageFetch,hls:isHls,route:route,
                 credentials:v.crossOrigin === 'use-credentials' ? 'include' : 'same-origin'});
-        } catch (_) {}
+        } catch (_) { denied('invalid_source'); }
+    }
+    function eligible(item) {
+        if (!item || item.reason || !item.video.isConnected || item.video.mediaKeys) return false;
+        var doc=item.video.ownerDocument;
+        if(doc.visibilityState && doc.visibilityState!=='visible') return false;
+        if(item.route!==route) return false;
+        try { return !sourceStillCurrent || sourceStillCurrent(item.video,item.url); } catch (_) { return false; }
     }
     function finishScan() {
-        visible.forEach(function(_,url){ if (!current.has(url)) onResult(url,null); });
-        if (active && (!current.has(active.url) || current.get(active.url).video !== active.item.video)) stop(active);
+        visible.forEach(function(_,url){ if (!current.has(url)) report(url,null); });
+        if (active && (!eligible(current.get(active.url)) || current.get(active.url).video !== active.item.video)) stop(active);
         visible = new Map(current);
-        if (active || attempts>=MAX_ATTEMPTS) return;
+        pump();
+    }
+    function pump() {
         for (var pair of visible) {
-            var url=pair[0], item=pair[1];
-            if (candidateStillPresent(url) || item.video.mediaKeys) continue;
-            // Mark at first actual detection. A later readiness report supersedes this display metadata.
-            attempts++;
+            var url=pair[0], item=pair[1], result=completed.get(url);
+            if(item.reason){skip(url,item.reason);continue;}
+            if (!eligible(item)) {skip(url,'inactive');continue;}
+            if (active && active.url===url && active.item.video===item.video) continue;
+            if (result && result.video===item.video) {report(url,result.value);continue;}
+            if (candidateStillPresent(url)) continue;
+            if (attempted.has(url)) {skip(url,'attempted');continue;}
+            if (attempts>=MAX_ATTEMPTS || serial>=MAX_DOCUMENT_ATTEMPTS) {skip(url,'budget');continue;}
+            if (active) {skip(url,'queued');continue;}
+            // Mark at first actual detection; never retry the same candidate URL.
+            attempts++; attempted.set(url,true);
             var task={id:++serial,url:url,item:item,started:clock(),requests:0,bytes:0,
                 controller:new AbortController()};
-            active=task; onResult(url,state(task,'started'));
+            active=task; report(url,state(task,'started'));
             run(task).then(function(result){
-                if (active===task && !task.controller.signal.aborted && visible.has(task.url) &&
-                    visible.get(task.url).video===task.item.video) onResult(task.url,state(task,result ? 'complete':'unavailable',result));
+                if (active===task && !task.controller.signal.aborted && eligible(visible.get(task.url)) &&
+                    visible.get(task.url).video===task.item.video) {
+                    var value=state(task,result ? 'complete':'unavailable',result);
+                    completed.set(task.url,{video:task.item.video,value:value});report(task.url,value);
+                }
             }).catch(function(e) {
-                if (active===task && visible.has(task.url) && visible.get(task.url).video===task.item.video)
-                    onResult(task.url,state(task,e && e.bridgeReason || (task.timedOut?'timeout':task.controller.signal.aborted?'cancelled':'denied')));
-            }).finally(function(){if(active===task) active=null;});
-            break;
+                if (active===task && eligible(visible.get(task.url)) && visible.get(task.url).video===task.item.video) {
+                    var value=state(task,e && e.bridgeReason || (task.timedOut?'timeout':task.controller.signal.aborted?'cancelled':'denied'));
+                    completed.set(task.url,{video:task.item.video,value:value});report(task.url,value);
+                }
+            }).finally(function(){if(active===task){active=null;pump();}});
+            // Continue the loop so remaining candidates receive a queued/budget reason.
         }
     }
     function clear() {
-        stop(active); active=null; visible.forEach(function(_,url){onResult(url,null);}); visible.clear(); current.clear();
+        stop(active); active=null; visible.forEach(function(_,url){report(url,null);}); visible.clear(); current.clear();
     }
     function failure(reason){var e=new Error('metadata unavailable');e.bridgeReason=reason;throw e;}
     async function read(task, url, start, isPlaylist) {

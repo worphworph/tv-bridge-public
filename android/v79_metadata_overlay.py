@@ -6,12 +6,12 @@ def apply(root, here):
     [
         "app/src/main/assets/page_videos.js",
         "    function add(url, element, info, type) {",
-        "    var bridgeMetadataSuspended = false;\n    var bridgeMetadataProbe = bridgeCreateMetadataProbe(function(url, result) {\n        var item=found[url];\n        if (!item) return;\n        if (result) item.bridgeMetadata=result; else delete item.bridgeMetadata;\n        if (!bridgeMetadataSuspended) schedule();\n    }, function(url){ return !!(found[url] && found[url].bridgeMetadata); }, null,\n       function(url){ return !!found[url]; });\n    function add(url, element, info, type) {"
+        "    var bridgeMetadataSuspended = false;\n    var bridgeMetadataProbe = bridgeCreateMetadataProbe(function(url, result) {\n        var item=found[url];\n        if (!item) return;\n        if (result) item.bridgeMetadata=result; else delete item.bridgeMetadata;\n        if (!bridgeMetadataSuspended) schedule();\n    }, function(url){ return !!(found[url] && found[url].bridgeMetadata && found[url].bridgeMetadata.status==='complete'); }, null,\n       function(url){ return !!found[url]; }, function(v,url){ return (bridgeVideoSource(v)||v.currentSrc||v.src)===url; });\n    function add(url, element, info, type) {"
     ],
     [
         "app/src/main/assets/page_videos.js",
         "        var drawerEvidence = Object.create(null);",
-        "        var drawerEvidence = Object.create(null);\n        bridgeMetadataProbe.beginScan();"
+        "        var drawerEvidence = Object.create(null);\n        bridgeMetadataProbe.beginScan(location.href);"
     ],
     [
         "app/src/main/assets/page_videos.js",

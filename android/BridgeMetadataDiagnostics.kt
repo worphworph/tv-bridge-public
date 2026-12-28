@@ -18,7 +18,7 @@ object BridgeMetadataDiagnostics {
             val m = candidate.bridgeMetadata
             val shown = displayed.firstOrNull { it.url == candidate.url && it.pageUrl == candidate.pageUrl }
             if (m == null && candidate.bridgeDrawerVideo != true && shown?.bridgeMetadata == null) continue
-            val stage = m?.status ?: if (shown?.bridgeMetadata != null) "cached" else "dom"
+            val stage = m?.status ?: shown?.bridgeMetadata?.status ?: if ((candidate.width ?: 0) > 0 && (candidate.height ?: 0) > 0 && candidate.duration != null) "dom_known" else "skip_not_observed"
             val detail = "candidate=${index+1} probeId=${m?.id ?: 0} kind=${candidate.kind} stage=$stage elapsedMs=${m?.ms ?: 0} bytes=${m?.bytes ?: 0} requests=${m?.requests ?: 0} dom=${candidate.width ?: -1}x${candidate.height ?: -1} domDuration=${candidate.duration?.toLong() ?: -1} probe=${m?.width ?: -1}x${m?.height ?: -1} probeDuration=${m?.duration?.toLong() ?: -1} advertised=${m?.advertised ?: false} display=${shown?.bridgeDisplayResolution() ?: "-"} displayDuration=${shown?.bridgeDisplayDuration()?.toLong() ?: -1}"
             if(log.seen[index]==detail) continue
             log.seen[index]=detail

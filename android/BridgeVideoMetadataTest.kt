@@ -20,6 +20,11 @@ class BridgeVideoMetadataTest {
             bridgeMetadata=BridgeVideoMetadata(1,"started",0,0,0,null,null,null,false))
         assertNull(v.bridgeDisplayResolution()); assertNull(v.bridgeDisplayDuration())
     }
+    @Test fun skippedDiagnosticDoesNotInventDisplayFields() {
+        val base = PageVideo("https://example.test/file.mp4",PageVideo.Kind.FILE,
+            bridgeMetadata=BridgeVideoMetadata(0,"skip_frame_budget",0,0,0,null,null,null,false))
+        assertNull(base.bridgeDisplayResolution()); assertNull(base.bridgeDisplayDuration())
+    }
     @Test fun selectionMatchingDoesNotReceiveDisplayFields() {
         val v=PageVideo("https://example.test/file.mp4",PageVideo.Kind.FILE,
             bridgeMetadata=BridgeVideoMetadata(1,"complete",10,200,1,640,360,60.0,false))

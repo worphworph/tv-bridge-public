@@ -8,6 +8,9 @@ data class BridgeVideoMetadata(val id: Int, val status: String, val ms: Int, val
     companion object {
         private val statuses = setOf("started","complete","unavailable","budget","stream_unavailable","http",
             "too_large","range_refused","range_unverified","cancelled","timeout","denied")
+        private val skipStatuses = setOf("skip_not_actual","skip_drm","skip_disconnected","skip_hidden","skip_unsupported",
+            "skip_dom_known","skip_no_window","skip_frame_budget","skip_scheme","skip_mixed_content","skip_no_page_fetch",
+            "skip_invalid_source","skip_inactive","skip_attempted","skip_budget","skip_queued")
         private val resolution = Regex("""(?:^|,)RESOLUTION=(\d+)x(\d+)(?:,|$)""")
         fun masterResolution(text: String): Pair<Int, Int>? = text.lineSequence()
             .map { it.trim() }.filter { it.startsWith("#EXT-X-STREAM-INF:") }
@@ -19,8 +22,8 @@ data class BridgeVideoMetadata(val id: Int, val status: String, val ms: Int, val
             }.maxByOrNull { it.first.toLong() * it.second }
         fun parse(value: JSONObject?): BridgeVideoMetadata? {
             value ?: return null
-            val id = value.optInt("id",0).takeIf { it in 1..2 } ?: return null
-            val status = value.optString("status").takeIf { it in statuses } ?: return null
+            val status = value.optString("status").takeIf { it in statuses || it in skipStatuses } ?: return null
+            val id = value.optInt("id",0).takeIf { if (status in skipStatuses) it == 0 else it in 1..6 } ?: return null
             val w = value.optInt("width",0).takeIf { it in 1..16384 }
             val h = value.optInt("height",0).takeIf { it in 1..16384 }
             val d = value.optDouble("duration").takeIf { it.isFinite() && it > 0 && it <= 604800 }

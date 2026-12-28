@@ -1157,34 +1157,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
     const imageGroupSelector="figure,[role='figure'],.thumbinner";
     const imageCaptionSelector="figcaption,[role='caption'],.thumbcaption";
     function imageSearchText(value){
-        if(typeof value!=="string"||value.length>1200)return "";
-        return value.normalize("NFKD").toLowerCase().replace(/\p{M}/gu,"")
-            .replace(/ł/g,"l").replace(/ø/g,"o").replace(/đ/g,"d").replace(/ß/g,"ss")
-            .replace(/[^\p{L}\p{N}]+/gu," ").trim();
-    }
-    const partialStop=new Set(["the","of","a","an","to","in","on","and","or","for","with","from","is","by","at","as",
-        "na","w","z","i","do","od","po","o","za","dla","oraz","ten","ta","te","site","image","photo","table","page","link","menu"]);
-    function informativePhrase(query){
-        const words=query.split(" "),meaningful=words.filter(w=>w.length>=2&&!partialStop.has(w));
-        return words.length>=2&&meaningful.length>=2&&meaningful.some(w=>w.length>=4)||
-            words.length===1&&meaningful.length===1&&meaningful[0].length>=8;
-    }
-    function describedTextMatch(raw,query){
-        const key=imageSearchText(raw);
-        if(!query)return {tier:1,key,label:typeof raw==="string"?raw.slice(0,1200):""};
-        if(!key)return null;
-        if(key===query)return {tier:3,key,label:raw};
-        if((" "+key+" ").includes(" "+query+" ")&&informativePhrase(query))
-            return {tier:2,key,label:raw};
-        return null;
-    }
-    function bestTextMatch(values,query){
-        let best=null;
-        for(const raw of values){
-            const match=describedTextMatch(raw,query);
-            if(match&&(!best||match.tier>best.tier||!best.key&&match.key))best=match;
-        }
-        return best;
+        return typeof value==="string"&&value.length<=1200?value.normalize("NFKC").replace(/\s+/g," ").trim().toLowerCase().replace(/[.!?]+$/,""):"";
     }
     function imageEligible(el){
         const box=geometry(el);
@@ -1192,30 +1165,25 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             box&&box.width>=48&&box.height>=32;
     }
     function imageMatch(el,query,groups){
-        const direct=bestTextMatch(["alt","aria-label","title"].map(a=>el.getAttribute(a)),query);
-        if(direct?.tier===3)return direct;
+        if(["alt","aria-label","title"].some(a=>imageSearchText(el.getAttribute(a))===query))return true;
         const group=closestComposed(el,imageGroupSelector);
-        if(!group)return direct;
+        if(!group)return false;
         let entry=groups.get(group);
         if(!entry){
             const captions=group.querySelectorAll(imageCaptionSelector);
-            if(captions.length>8)return {limited:true};
-            let matched=null;
-            for(const c of captions){
-                const match=describedTextMatch(c.textContent,query);
-                if(match&&(!matched||match.tier>matched.tier||!matched.key&&match.key)&&
-                    closestComposed(c,imageGroupSelector)===group&&!sensitive(c)&&geometry(c))matched=match;
-            }
+            if(captions.length>8)return null;
+            const matched=Array.from(captions).some(c=>closestComposed(c,imageGroupSelector)===group&&
+                imageSearchText(c.textContent)===query&&!sensitive(c)&&geometry(c));
+            // A caption for several non-decorative pictures identifies no
+            // single picture. Never silently select the first image.
             const images=matched?group.querySelectorAll("img"):[];
-            if(images.length>32)return {limited:true};
+            if(images.length>32)return null;
             const associated=Array.from(images).filter(i=>closestComposed(i,imageGroupSelector)===group&&imageEligible(i));
             entry={matched,associated};groups.set(group,entry);
         }
-        const caption=entry.associated.includes(el)?entry.matched:null;
-        // Multiple substantial images with one caption are distinct candidates;
-        // the scan will reject the tie rather than select the first.
-        if(!caption)return direct;
-        return !direct||caption.tier>direct.tier||!direct.key&&caption.key?caption:direct;
+        if(!entry.matched)return false;
+        if(entry.associated.length!==1)return null;
+        return entry.associated[0]===el;
     }
     function imageReady(el){
         return el.complete===true&&Number.isFinite(el.naturalWidth)&&el.naturalWidth>0&&
@@ -1242,20 +1210,19 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         return !!box&&box.width>=24&&box.height>=16;
     }
     function describedMatch(el,role,query,groups){
+        if(!query)return true;
         if(role==="image")return imageMatch(el,query,groups);
         const raw=[el.getAttribute("aria-label"),labelledBy(el),el.getAttribute("title")];
-        const direct=bestTextMatch(raw,query);
-        if(direct?.tier===3)return direct;
         if(["heading","paragraph","control"].includes(role))raw.push(el.innerText||el.textContent,label(el));
         if(role==="figure"){
             const captions=el.querySelectorAll(imageCaptionSelector);
-            if(captions.length>8)return {limited:true};
-            for(const c of captions)if(closestComposed(c,imageGroupSelector)===el&&!sensitive(c)&&geometry(c))raw.push(c.textContent);
+            if(captions.length>8)return null;
+            for(const c of captions)if(closestComposed(c,imageGroupSelector)===el)raw.push(c.textContent);
         }
         if(role==="table"){
             const captions=el.querySelectorAll("caption");
-            if(captions.length>8)return {limited:true};
-            for(const c of captions)if(c.parentElement===el&&!sensitive(c)&&geometry(c))raw.push(c.textContent);
+            if(captions.length>8)return null;
+            for(const c of captions)if(c.parentElement===el)raw.push(c.textContent);
         }
         // A region can have a heading/legend rather than an ARIA label.
         // Never read an entire long article or div just to name it.
@@ -1264,22 +1231,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
             const children=el.childNodes||[];
             if(children.length<=16)raw.push(Array.from(children).filter(c=>c.nodeType===3).map(c=>c.nodeValue||"").join(" "));
         }
-        return bestTextMatch(raw,query);
-    }
-    function candidateLabel(raw){
-        return clean(String(raw||"").replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:|data:)[^\s<>"']+/gi,"[link]")
-            .replace(/[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/g,"[email]")
-            .replace(/(?:\+?\d[\d .()-]{6,}\d)/g,"[number]")
-            .replace(/[\u0000-\u001f\u007f]/g," "),120);
-    }
-    function candidateSummary(c,v){
-        const r=geometry(c.el);
-        if(!r)return null;
-        const x=r.left+window.scrollX,y=r.top+window.scrollY;
-        const rect=[x,y,r.width,r.height].map(Math.round);
-        if(rect.some(n=>!Number.isSafeInteger(n)||Math.abs(n)>10000000))return null;
-        const onscreen=x+r.width>v.x&&y+r.height>v.y&&x<v.x+v.w&&y<v.y+v.h;
-        return {label:candidateLabel(c.match.label),role:c.role,rect,visible:onscreen,match:c.match.tier===3?"exact":c.match.tier===2?"phrase":"position"};
+        return raw.some(v=>imageSearchText(v)===query);
     }
     function describedPosition(rect,v,position){
         if(!position)return true;
@@ -1308,36 +1260,24 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
         const selector=role?describedSelectors[role]:Object.values(describedSelectors).join(",");
         const start=performance.now(),entries=document.querySelectorAll(selector),groups=new Map();
         if(entries.length>(role==="image"?512:1600))return {error:"zoom_search_limited"};
-        let bestTier=0,count=0,best=[];
+        let chosen=null,chosenRole=null,ambiguous=false;
         for(const el of entries){
             if(performance.now()-start>130)return {error:"zoom_search_limited"};
             if(modal.length&&!modal[0].contains(el))continue;
             const r=describedRole(el,role);if(!r)continue;
             const match=describedMatch(el,r,query,groups);
-            if(match?.limited)return {error:"zoom_search_limited"};
-            if(!match||match.tier<bestTier||!describedEligible(el,r)||!describedPosition(geometry(el),viewport,position))continue;
-            if(match.tier>bestTier){bestTier=match.tier;count=0;best=[];}
-            count++;
-            if(best.length<6)best.push({el,role:r,match});
+            if(match===null){ambiguous=true;continue;}
+            if(!match||!describedEligible(el,r)||!describedPosition(geometry(el),viewport,position))continue;
+            if(chosen&&chosen!==el)return {error:"zoom_region_ambiguous"};
+            chosen=el;chosenRole=r;
         }
-        if(count===0)return {error:"element_not_found"};
-        if(!role&&count===best.length&&count>1){
-            // Drop only redundant generic ancestors of a concrete semantic
-            // node with the identical matched label. Never rank unrelated
-            // candidates or guess between an image and a figure.
-            const unique=best.filter(c=>!["block","group"].includes(c.role)||
-                !best.some(d=>d!==c&&!["block","group"].includes(d.role)&&c.el.contains(d.el)&&
-                    c.match.key&&c.match.key===d.match.key));
-            count=unique.length;best=unique;
-        }
-        if(count!==1)return {error:"zoom_region_ambiguous",candidate_count:count,
-            candidates:best.slice(0,5).map(c=>candidateSummary(c,viewport)).filter(Boolean)};
-        const chosen=best[0].el,chosenRole=best[0].role,chosenMatch=best[0].match;
+        if(ambiguous)return {error:"zoom_region_ambiguous"};
+        if(!chosen)return {error:"element_not_found"};
         const anchored=zoomAnchored(chosen);
         const exact=anchored||!["form","figure","heading","paragraph"].includes(chosenRole);
         const rect=zoomFitRegion(chosen,viewport,exact,anchored);
         if(!rect||rect[2]-rect[0]<24||rect[3]-rect[1]<16||anchored&&!zoomRectVisible(rect,viewport))return {error:"zoom_region_unavailable"};
-        const p={root:chosen,kind:chosenRole==="image"?"image":"described",role:chosenRole,query,matchKey:chosenMatch.key,matchTier:chosenMatch.tier,exact,anchored,
+        const p={root:chosen,kind:chosenRole==="image"?"image":"described",role:chosenRole,query,exact,anchored,
             body:document.body,url:location.href,token:makeId(),until:performance.now()+7000};
         zoomFitPlan=p;
         return describedReply(p,rect,viewport);
@@ -1357,9 +1297,7 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
                 p.body!==document.body||p.url!==location.href||modal.length&&!modal[0].contains(p.root))return {error:"zoom_region_changed"};
             if(p.kind==="image"||p.kind==="described"){
                 if(!describedEligible(p.root,p.role)||describedRole(p.root,p.role)!==p.role||
-                    zoomAnchored(p.root)!==p.anchored)return {error:"zoom_region_changed"};
-                const match=describedMatch(p.root,p.role,p.query,new Map());
-                if(!match||match.limited||match.tier!==p.matchTier||p.query&&match.key!==p.matchKey)return {error:"zoom_region_changed"};
+                    describedMatch(p.root,p.role,p.query,new Map())!==true||zoomAnchored(p.root)!==p.anchored)return {error:"zoom_region_changed"};
                 const exactRect=zoomFitRegion(p.root,viewport,p.exact,p.anchored);
                 return exactRect?describedReply(p,exactRect,viewport):{error:"zoom_region_changed"};
             }

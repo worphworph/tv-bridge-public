@@ -227,12 +227,3 @@ Protocol 21 and older clients cannot request the fourth mode.
 - Existing `tabs.open_state`, `page.open_state`, `page.locate` with
   return_state and `page.workflow` already group the relevant ready/verify
   observation. Use those rather than separate open/read or click/read calls.
-
-
-Described zoom recognizes exact normalized labels first, then unique informative
-contiguous whole-token phrases (case, diacritics and punctuation normalized).
-It does not guess synonyms or broad ambiguous words. A completed full bounded
-scan is required before selection. Ambiguity returns at most five sanitized
-candidate labels, semantic roles, document CSS-pixel rectangles and visibility
-plus the top-ranked matching count, and performs no zoom. The chosen node and its
-matched full normalized label are verified again during native zoom.

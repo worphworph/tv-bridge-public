@@ -34,40 +34,6 @@ internal object BridgeSmartZoom {
         "invalid_zoom_target","snapshot_expired","element_not_found","page_changed","document_unavailable","document_reload_required","unsupported_engine",
         "document_busy","document_timeout","document_dispatch_failed","zoom_search_limited") } ?: "zoom_geometry_unavailable"
 
-    /** The renderer supplies labels only for an explicit, ambiguous
-     * semantic search. Never forward arbitrary renderer objects or URLs. */
-    private fun ambiguity(reply:JSONObject):JSONObject? {
-        val count=reply.opt("candidate_count") as? Int ?: return null
-        val entries=reply.optJSONArray("candidates") ?: return null
-        if(count !in 2..1600||entries.length()>minOf(5,count))return null
-        val safe=JSONArray()
-        for(i in 0 until entries.length()){
-            val row=entries.optJSONObject(i)?:return null
-            if(row.keys().asSequence().toSet()!=setOf("label","role","rect","visible","match"))return null
-            val role=row.opt("role") as? String ?: return null
-            if(role !in setOf("image","figure","heading","paragraph","section","article","main","header","footer","table","aside","nav","form","group","control","block"))return null
-            val match=row.opt("match") as? String ?: return null
-            if(match !in setOf("exact","phrase","position"))return null
-            val label=row.opt("label") as? String ?: return null
-            if(label.length>120||label.any{it.isISOControl()})return null
-            val redacted=label.replace(Regex("""(?i)(?:[a-z][a-z0-9+.-]*://|www\.|mailto:|data:)[^\s<>"']+"""),"[link]")
-                .replace(Regex("""[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+"""),"[email]")
-                .replace(Regex("""(?:\+?\d[\d .()-]{6,}\d)"""),"[number]").take(120)
-            val rect=row.optJSONArray("rect")?:return null
-            if(rect.length()!=4)return null
-            val coords=JSONArray()
-            for(j in 0..3){
-                val n=rect.opt(j) as? Number ?: return null
-                val v=n.toDouble()
-                if(!v.isFinite()||v!=v.toInt().toDouble()||abs(v)>10_000_000||j>=2&&v<0)return null
-                coords.put(v.toInt())
-            }
-            val visible=row.opt("visible") as? Boolean ?: return null
-            safe.put(JSONObject().put("label",redacted).put("role",role).put("rect",coords).put("visible",visible).put("match",match))
-        }
-        return JSONObject().put("candidate_count",count).put("candidates",safe)
-    }
-
     suspend fun fit(view:WebView,expectedUrl:String,target:String,selection:JSONObject?,valid:()->Boolean,
         request:suspend (JSONObject)->JSONObject):JSONObject {
         var mutated=false
@@ -81,15 +47,7 @@ internal object BridgeSmartZoom {
             if(selection!=null)selection.keys().forEach { key->initial.put(key,selection.get(key)) }
             val firstReply=request(initial)
             if(!valid()||position()!=initialPosition)return fail("page_changed")
-            val first=read(firstReply)?:run {
-                val reason=allowedError(firstReply)
-                val rejected=fail(reason)
-                if(target=="described"&&reason=="zoom_region_ambiguous"){
-                    ambiguity(firstReply)?.let { rejected.put("candidate_count",it.getInt("candidate_count"))
-                        .put("candidates",it.getJSONArray("candidates")) }
-                }
-                return rejected
-            }
+            val first=read(firstReply)?:return fail(allowedError(firstReply))
             suspend fun observe():Sample? {
                 if(!valid())return null
                 val reply=request(JSONObject().put("expected_url",expectedUrl).put("action","zoom_fit_probe")

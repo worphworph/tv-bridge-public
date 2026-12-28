@@ -162,7 +162,7 @@ jobs:
             echo "Refusing to publish a signed artifact"; exit 1
           fi
           "$aapt" dump badging candidate/TV-Bridge-unsigned-arm64.apk > candidate/APK_BADGING.txt
-          grep -F "package: name='org.tvbridge.browser.gecko.dev' versionCode='151'" candidate/APK_BADGING.txt
+          grep -F "package: name='org.tvbridge.browser.gecko.dev' versionCode='152'" candidate/APK_BADGING.txt
           python3 - <<'PY'
           import pathlib, zipfile, xml.etree.ElementTree as ET
           apk=pathlib.Path('candidate/TV-Bridge-unsigned-arm64.apk')

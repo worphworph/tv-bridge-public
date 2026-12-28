@@ -200,7 +200,8 @@ class BridgeNativeMetadataTest {
         assertEquals(listOf("http://media.example/possibly.mp4" to 0L,
             "https://cdn.example/video.mp4?q=a%2Bb" to 0L,
             "https://cdn.example/video.mp4?q=a%2Bb" to 300000L),calls)
-        assertEquals("budget",runCatching {flow.range(400000){_,_->fail("third request");throw Exception()}}.exceptionOrNull()?.message)
+        repeat(m.MAX_RANGES-2){flow.range(400000L+it){_,offset->BridgeNativeMetadata.Reply.Data(BridgeNativeMetadata.Range(byteArrayOf(1),offset,900000))}}
+        assertEquals("budget",runCatching {flow.range(500000){_,_->fail("range budget");throw Exception()}}.exceptionOrNull()?.message)
     }
     @Test fun redirectBudgetIsSharedAcrossBothRangesAndLoopsRefused() {
         val start=m.target("http://media.example/1")!!
@@ -215,7 +216,7 @@ class BridgeNativeMetadataTest {
         tracker.begin(three) // second range starts from the verified final URL
         assertNull(tracker.accept(four))
         assertEquals("redirect_limit",tracker.accept(five))
-        assertEquals(5,m.MAX_REQUESTS)
+        assertEquals(9,m.MAX_REQUESTS)
     }
     @Test fun exactTargetPublicAddressAndCancellationGates() {
         assertEquals("/movie.mp4?token=abc%2Bxyz",m.target("http://media.example/movie.mp4?token=abc%2Bxyz")!!.path)
@@ -231,5 +232,68 @@ class BridgeNativeMetadataTest {
         assertEquals(2000,m.remainingMs(false,3_000_000_000,0))
         assertNull(m.remainingMs(true,3_000_000_000,0))
         assertNull(m.remainingMs(false,3_000_000_000,3_000_000_000))
+    }
+    private fun sparseFile(file:ByteArray):Pair<BridgeNativeMetadata.ParseResult,List<Long>> {
+        val requests=ArrayList<Long>()
+        val first=BridgeNativeMetadata.Range(file.copyOfRange(0,minOf(file.size,m.LIMIT)),0,file.size.toLong())
+        val result=m.parseDetailed(first){at->
+            requests.add(at)
+            val p=at.toInt()
+            BridgeNativeMetadata.Range(file.copyOfRange(p,minOf(file.size,p+m.SPARSE_LIMIT)),at,file.size.toLong())
+        }
+        return result to requests
+    }
+    private fun wideBox(type:String,payload:ByteArray):ByteArray=
+        ByteBuffer.allocate(16+payload.size).putInt(1).put(type.toByteArray(Charsets.US_ASCII)).putLong((16+payload.size).toLong()).put(payload).array()
+    private fun bigMovie(encrypted:Boolean=false):ByteArray{
+        val mvhd=ByteBuffer.allocate(20).putInt(12,1000).putInt(16,123400).array()
+        val tkhd=ByteBuffer.allocate(84).putInt(76,1920*65536).putInt(80,1080*65536).array()
+        val hdlr=ByteBuffer.allocate(12).putInt(8,0x76696465).array()
+        val stsd=box("stsd",ByteBuffer.allocate(8).putInt(4,1).array(),box(if(encrypted)"encv" else "avc1",ByteArray(8)))
+        val samples=box("stsz",ByteArray(480000))
+        val table=box("stbl",stsd,samples)
+        return wideBox("moov",box("mvhd",mvhd)+box("trak",box("tkhd",tkhd),box("mdia",box("minf",table),box("hdlr",hdlr))))
+    }
+    @Test fun sparseLargeMoovReadsHeaderAfterSampleTableWithoutDownloadingTable() {
+        val file=box("ftyp","isom".toByteArray())+bigMovie()+box("mdat",ByteArray(600000))
+        val (result,requests)=sparseFile(file)
+        assertEquals("complete",result.reason)
+        assertEquals(1920,result.info!!.width);assertEquals(1080,result.info!!.height)
+        assertEquals(123.4,result.info!!.duration!!,0.001)
+        assertTrue(requests.all{it>480000})
+        assertTrue(requests.size<=2)
+    }
+    @Test fun sparseMoovAtEndWithInterveningWideFreeAnd64BitMdat() {
+        val ftyp=box("ftyp","isom".toByteArray())
+        val media=wideBox("mdat",ByteArray(620000))
+        val pad=wideBox("free",ByteArray(100000))
+        val (result,requests)=sparseFile(ftyp+media+pad+bigMovie())
+        assertEquals("complete",result.reason)
+        assertEquals(1920,result.info!!.width)
+        assertEquals((ftyp.size+media.size).toLong(),requests.first())
+        assertTrue(requests.any{it>720000})
+        assertTrue(requests.size<m.MAX_RANGES)
+    }
+    @Test fun malformedBoxOverflowNonContainerAndProtectedTracksHaveDistinctReasons() {
+        val ftyp=box("ftyp","isom".toByteArray())
+        val overflow=ByteBuffer.allocate(16).putInt(1).put("moov".toByteArray()).putLong(-1).array()
+        assertEquals("mp4_box_overflow",sparseFile(ftyp+overflow).first.reason)
+        assertEquals("mp4_box_size",sparseFile(ftyp+ByteBuffer.allocate(8).putInt(99).put("moov".toByteArray()).array()).first.reason)
+        assertEquals("mp4_protected",sparseFile(ftyp+bigMovie(true)).first.reason)
+        assertNull(sparseFile("#EXTM3U\n#EXTINF:12".toByteArray()).first.info)
+        assertNull(sparseFile("<html>not video</html>".toByteArray()).first.info)
+        assertEquals("mp4_no_moov",sparseFile(ftyp+box("mdat",ByteArray(16))).first.reason)
+    }
+    @Test fun sparseBudgetAndRangeRequestLimitAreBounded() {
+        val ftyp=box("ftyp","isom".toByteArray())
+        val file=ftyp+(1..9).fold(ByteArray(0)){a,_->a+box("free",ByteArray(300000))}+moov()
+        val (result,requests)=sparseFile(file)
+        assertEquals("mp4_sparse_budget",result.reason)
+        assertEquals(m.MAX_RANGES-1,requests.size)
+        val target=m.target("https://cdn.example/fixture")!!
+        assertTrue(m.requestBytes(target,1000,m.SPARSE_LIMIT).toString(Charsets.US_ASCII).contains("Range: bytes=1000-33767"))
+        val headers=mapOf("content-range" to "bytes 1000-33767/900000","content-length" to "32768")
+        assertEquals(m.SPARSE_LIMIT to 900000L,m.validatedRange(206,headers,1000,m.SPARSE_LIMIT))
+        assertNull(m.validatedRange(206,headers,1000,m.SPARSE_LIMIT-1))
     }
 }

@@ -41,7 +41,9 @@ object BridgeNativeMetadata {
     const val LIMIT = 256 * 1024
     private const val TIMEOUT = 8500L
     const val MAX_REDIRECTS = 3
-    const val MAX_REQUESTS = 2 + MAX_REDIRECTS
+    const val MAX_RANGES = 6
+    const val SPARSE_LIMIT = 32 * 1024
+    const val MAX_REQUESTS = MAX_RANGES + MAX_REDIRECTS
     const val MAX_HEADER_BYTES = 64 * 1024
     const val MAX_HEADER_LINE = 16 * 1024
     const val MAX_LOCATION = 8192
@@ -75,23 +77,23 @@ object BridgeNativeMetadata {
             !(a==172 && c in 16..31) && !(a==192 && (c==168 || c==0 || c==88 && d==99)) &&
             !(a==198 && (c in 18..19 || c==51 && d==100)) && !(a==203 && c==0 && d==113)
     }
-    fun validatedRange(status: Int, headers: Map<String,String>, start: Long): Pair<Int,Long>? {
-        if(status!=206 || headers["transfer-encoding"]!=null ||
+    fun validatedRange(status: Int, headers: Map<String,String>, start: Long, requested:Int=LIMIT): Pair<Int,Long>? {
+        if(requested !in 1..LIMIT || status!=206 || headers["transfer-encoding"]!=null ||
             headers["content-encoding"]?.lowercase(Locale.ROOT)?.let { it!="identity" }==true) return null
         val m=Regex("bytes (\\d+)-(\\d+)/(\\d+)",RegexOption.IGNORE_CASE).matchEntire(headers["content-range"] ?: return null) ?: return null
         val off=m.groupValues[1].toLongOrNull() ?: return null
         val end=m.groupValues[2].toLongOrNull() ?: return null
         val total=m.groupValues[3].toLongOrNull() ?: return null
-        if (off!=start || off<0 || end<off || end>=total || end-off>=LIMIT ||
+        if (off!=start || off<0 || end<off || end>=total || end-off>=requested ||
             (off==0L && end==total-1)) return null
         val length=(end-off+1).toInt()
         if(headers["content-length"]?.toLongOrNull()!=length.toLong()) return null
         return length to total
     }
 
-    fun requestBytes(target:Target,start:Long):ByteArray {
-        require(start>=0 && start<=Long.MAX_VALUE-LIMIT)
-        return ("GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nRange: bytes="+start+"-"+(start+LIMIT-1)+"\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+    fun requestBytes(target:Target,start:Long,requested:Int=LIMIT):ByteArray {
+        require(requested in 1..LIMIT && start>=0 && start<=Long.MAX_VALUE-requested)
+        return ("GET "+target.path+" HTTP/1.1\r\nHost: "+target.host+"\r\nRange: bytes="+start+"-"+(start+requested-1)+"\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
     }
 
     data class ResponseHead(val status:Int,val headers:Map<String,String>)
@@ -159,7 +161,7 @@ object BridgeNativeMetadata {
         return ResponseHead(status,headers)
     }
 
-    private data class Box(val type: Int,val start: Int,val data: Int,val end: Long)
+    private data class Box(val type:Int,val start:Long,val data:Long,val end:Long)
     private fun int(b:ByteArray,p:Int)=((b[p].toInt() and 255) shl 24) or ((b[p+1].toInt() and 255) shl 16) or ((b[p+2].toInt() and 255) shl 8) or (b[p+3].toInt() and 255)
     private fun u32(b:ByteArray,p:Int)=int(b,p).toLong() and 0xffffffffL
     private fun u64(b:ByteArray,p:Int):Long? {
@@ -168,76 +170,148 @@ object BridgeNativeMetadata {
         return (hi shl 32) or lo
     }
     private fun code(s:String):Int=s.fold(0){a,c -> (a shl 8) or c.code}
-    private fun box(b:ByteArray,p:Int,limit:Int):Box? {
-        if(p<0 || limit-p<8)return null
-        val type=int(b,p+4)
-        var size=u32(b,p);var head=8
-        if(size==1L){if(limit-p<16)return null;size=u64(b,p+8)?:return null;head=16}
-        if(size==0L || size<head || size>Long.MAX_VALUE-p)return null
-        return Box(type,p,p+head,p.toLong()+size)
-    }
-    private fun children(b:ByteArray,start:Int,end:Int):List<Box>? {
-        val out=ArrayList<Box>();var p=start
-        while(p<end && out.size<1024){
-            val item=box(b,p,end)?:return null
-            if(item.end>end)return null
-            out.add(item);p=item.end.toInt()
+    data class ParseResult(val reason:String,val info:Info?)
+    private class ParseRefused(val reason:String):Exception(reason)
+    private fun bad(reason:String):Nothing=throw ParseRefused(reason)
+    /** Sparse ISO BMFF walker: read headers and fixed fields only; skip sample tables by declared size. */
+    private class Sparse(first:Range,private val next:(Long)->Range?) {
+        private val total=first.total
+        private val windows=ArrayList<Range>().apply{add(first)}
+        private var visited=0
+        init{
+            if(first.offset!=0L || total<=0L || first.bytes.isEmpty() || first.bytes.size>LIMIT || first.bytes.size.toLong()>total)
+                bad("mp4_first_range")
         }
-        return out.takeIf{p==end}
-    }
-    private fun duration(b:ByteArray,m:Box?):Double? {
-        if(m==null || m.end-m.data<4)return null
-        val v=b[m.data].toInt() and 255
-        val p=m.data+if(v==1)20 else 12
-        if(v !in 0..1 || p.toLong()+(if(v==1)12 else 8)>m.end)return null
-        val scale=u32(b,p)
-        val value=if(v==1)u64(b,p+4)?:return null else u32(b,p+4)
-        if(scale==0L || value==0xffffffffL)return null
-        return (value.toDouble()/scale).takeIf{it.isFinite() && it>0 && it<=604800}
-    }
-    private fun moov(b:ByteArray,m:Box):Info? {
-        if(m.end>b.size)return null
-        // Do not inspect DRM metadata or media samples; refuse encrypted tracks.
-        val encrypted=setOf(code("pssh"),code("encv"),code("enca"))
-        for(p in m.data..(m.end.toInt()-4)){
-            if(int(b,p) in encrypted)return null
-        }
-        val items=children(b,m.data,m.end.toInt())?:return null
-        val time=duration(b,items.firstOrNull{it.type==code("mvhd")})
-        var best:Info?=null
-        for(track in items.filter{it.type==code("trak")}) {
-            val t=children(b,track.data,track.end.toInt())?:continue
-            val md=t.firstOrNull{it.type==code("mdia")}?:continue
-            val th=t.firstOrNull{it.type==code("tkhd")}?:continue
-            val handler=children(b,md.data,md.end.toInt())?.firstOrNull{it.type==code("hdlr")}?:continue
-            if(handler.end-handler.data<12 || int(b,handler.data+8)!=code("vide") || th.end-th.data<12)continue
-            val w=(u32(b,th.end.toInt()-8)/65536.0+.5).toInt()
-            val h=(u32(b,th.end.toInt()-4)/65536.0+.5).toInt()
-            if(w in 1..16384 && h in 1..16384 && (best==null || w.toLong()*h>best.width.toLong()*best.height))best=Info(w,h,time)
-        }
-        return best
-    }
-    fun parse(first:Range, readSecond:(Long)->Range?):Info? {
-        if(first.offset!=0L || first.bytes.size>LIMIT)return null
-        val b=first.bytes;var p=0;var seenFtyp=false
-        repeat(256){
-            val m=box(b,p,b.size)?:return null
-            if(m.type==code("ftyp"))seenFtyp=true
-            if(!seenFtyp && m.type !in listOf(code("free"),code("skip"),code("wide")))return null
-            if(m.type==code("moov") && m.end<=b.size)return moov(b,m)
-            if(m.end>b.size){
-                if(!seenFtyp || m.end>first.total || (m.end==first.total && m.type!=code("moov")))return null
-                val at=if(m.type==code("moov"))p.toLong() else m.end
-                if(at<=0 || at>=first.total)return null
-                val second=readSecond(at)?:return null
-                if(second.offset!=at || second.total!=first.total || second.bytes.size>LIMIT)return null
-                val n=box(second.bytes,0,second.bytes.size)?:return null
-                return if(n.type==code("moov") && n.end<=second.bytes.size)moov(second.bytes,n) else null
+        private fun read(at:Long,n:Int):ByteArray {
+            if(n<=0 || at<0 || at>total-n)bad("mp4_bounds")
+            var w=windows.firstOrNull{at>=it.offset && at-it.offset<=it.bytes.size-n}
+            if(w==null){
+                if(windows.size>=MAX_RANGES)bad("mp4_sparse_budget")
+                val r=next(at)?:bad("mp4_sparse_unavailable")
+                if(r.offset!=at || r.total!=total || r.bytes.size>LIMIT || r.bytes.size.toLong()>total-at || r.bytes.size<n)
+                    bad("mp4_sparse_range")
+                windows.add(r);w=r
             }
-            p=m.end.toInt()
+            val i=(at-w.offset).toInt()
+            return w.bytes.copyOfRange(i,i+n)
         }
-        return null
+        private fun box(at:Long,parentEnd:Long):Box {
+            if(++visited>4096)bad("mp4_box_budget")
+            if(at<0 || parentEnd>total || at>parentEnd-8)bad("mp4_box_header")
+            val h=read(at,8)
+            var size=u32(h,0)
+            val type=int(h,4)
+            var header=8L
+            if(size==1L){
+                if(at>parentEnd-16)bad("mp4_box_header")
+                size=u64(read(at+8,8),0)?:bad("mp4_box_overflow")
+                header=16L
+            }
+            if(size==0L)size=parentEnd-at
+            if(size<header || size>parentEnd-at)bad("mp4_box_size")
+            return Box(type,at,at+header,at+size)
+        }
+        private fun children(parent:Box,each:(Box)->Unit){
+            var p=parent.data
+            while(p<parent.end){
+                val b=box(p,parent.end)
+                if(b.type==code("pssh"))bad("mp4_protected")
+                each(b);p=b.end
+            }
+        }
+        private fun duration(m:Box):Double?{
+            if(m.end-m.data<20)return null
+            val v=read(m.data,1)[0].toInt() and 255
+            val size=if(v==1)12 else 8
+            val p=if(v==1)20 else 12
+            if(v !in 0..1 || m.end-m.data<p+size)return null
+            val bytes=read(m.data+p,size)
+            val scale=u32(bytes,0)
+            val value=if(v==1)u64(bytes,4)?:return null else u32(bytes,4)
+            if(scale==0L || value==0xffffffffL)return null
+            return (value.toDouble()/scale).takeIf{it.isFinite() && it>0 && it<=604800}
+        }
+        private fun inspectDescriptions(stsd:Box){
+            if(stsd.end-stsd.data<8)bad("mp4_sample_description")
+            val count=u32(read(stsd.data+4,4),0)
+            if(count>1024)bad("mp4_box_budget")
+            var p=stsd.data+8
+            repeat(count.toInt()){
+                val b=box(p,stsd.end)
+                if(b.type in setOf(code("encv"),code("enca"),code("encs"),code("enct"),code("drmi"),code("drms")))bad("mp4_protected")
+                p=b.end
+            }
+            if(p!=stsd.end)bad("mp4_sample_description")
+        }
+        private fun inspectMedia(mdia:Box):Boolean {
+            var video=false
+            children(mdia){m ->
+                when(m.type){
+                    code("hdlr")->{
+                        if(m.end-m.data>=12)video=int(read(m.data+8,4),0)==code("vide")
+                    }
+                    code("minf")->children(m){m2->
+                        if(m2.type==code("stbl"))children(m2){m3->
+                            if(m3.type==code("stsd"))inspectDescriptions(m3)
+                        }
+                    }
+                }
+            }
+            return video
+        }
+        private fun track(t:Box):Pair<Int,Int>?{
+            var h:Box?=null
+            var video=false
+            children(t){c->
+                when(c.type){
+                    code("tkhd")->h=c
+                    code("mdia")->video=inspectMedia(c)
+                }
+            }
+            val th=h?:return null
+            if(!video || th.end-th.data<12)return null
+            val dim=read(th.end-8,8)
+            val w=(u32(dim,0)/65536.0+.5).toInt()
+            val height=(u32(dim,4)/65536.0+.5).toInt()
+            return if(w in 1..16384 && height in 1..16384)w to height else null
+        }
+        private fun movie(m:Box):Info{
+            var time:Double?=null
+            var best:Pair<Int,Int>?=null
+            children(m){c->
+                when(c.type){
+                    code("mvhd")->time=duration(c)
+                    code("trak")->track(c)?.let{candidate->
+                        val before=best
+                        if(before==null || candidate.first.toLong()*candidate.second>before.first.toLong()*before.second)
+                            best=candidate
+                    }
+                }
+            }
+            val dim=best?:bad("mp4_no_video_dimensions")
+            return Info(dim.first,dim.second,time)
+        }
+        fun parse():Info {
+            var p=0L
+            var ftyp=false
+            while(p<total){
+                val b=box(p,total)
+                if(b.type==code("pssh"))bad("mp4_protected")
+                if(b.type==code("ftyp")){
+                    if(b.end-b.data<4)bad("mp4_ftyp")
+                    ftyp=true
+                }
+                if(!ftyp && b.type !in listOf(code("free"),code("skip"),code("wide")))bad("mp4_not_container")
+                if(b.type==code("moov"))return movie(b)
+                p=b.end
+            }
+            bad("mp4_no_moov")
+        }
     }
+    fun parseDetailed(first:Range,readNext:(Long)->Range?):ParseResult =
+        try{ParseResult("complete",Sparse(first,readNext).parse())}
+        catch(e:ParseRefused){ParseResult(e.reason,null)}
+    fun parse(first:Range,readSecond:(Long)->Range?):Info?=parseDetailed(first,readSecond).info
     fun redirected(current:Target,location:String):Target? = runCatching {
         if(location.length>MAX_LOCATION || location.any{it.code !in 33..126})return null
         val resolved=if(location.startsWith('?')) current.uri.scheme+"://"+current.uri.rawAuthority+
@@ -273,7 +347,7 @@ object BridgeNativeMetadata {
         private val tracker=RedirectTracker()
         private var ranges=0
         fun range(start:Long,request:(Target,Long)->Reply):Range {
-            if(ranges++>=2 || start<0 || start>Long.MAX_VALUE-LIMIT)refuse("budget")
+            if(ranges++>=MAX_RANGES || start<0 || start>Long.MAX_VALUE-LIMIT)refuse("budget")
             tracker.begin(current)
             while(true){
                 when(val reply=request(current,start)){
@@ -323,12 +397,12 @@ object BridgeNativeMetadata {
                 runCatching{signal.cancel()}
             }
         }
-        fun range(start:Long):Range = flow.range(start){target,offset ->
+        fun range(start:Long,requested:Int=LIMIT):Range = flow.range(start){target,offset ->
             if(requests.get()>=MAX_REQUESTS)refuse("budget")
             val address=resolve(target)
-            request(target,address,offset)
+            request(target,address,offset,requested)
         }
-        private fun request(target:Target,address:InetAddress,start:Long):Reply {
+        private fun request(target:Target,address:InetAddress,start:Long,requested:Int):Reply {
             remaining();requests.incrementAndGet()
             val raw=network.socketFactory.createSocket()
             var sock:Socket=raw
@@ -350,7 +424,7 @@ object BridgeNativeMetadata {
                     tls.sslParameters=params
                     tls.soTimeout=remaining();tls.startHandshake()
                 }
-                sock.getOutputStream().apply{write(requestBytes(target,start));flush()}
+                sock.getOutputStream().apply{write(requestBytes(target,start,requested));flush()}
                 val input=BufferedInputStream(sock.getInputStream())
                 val head=readHead(input){sock.soTimeout=remaining()}
                 val status=head.status
@@ -358,7 +432,7 @@ object BridgeNativeMetadata {
                 if(followable(status))return Reply.Redirect(headers["location"]?:refuse("redirect_location"))
                 if(status in 300..399)refuse("redirect_status")
                 if(status!=206)refuse("range_refused")
-                val (length,total)=validatedRange(status,headers,start)?:refuse("range_unverified")
+                val (length,total)=validatedRange(status,headers,start,requested)?:refuse("range_unverified")
                 val data=ByteArray(length);var n=0
                 while(n<length){
                     sock.soTimeout=remaining()
@@ -387,8 +461,8 @@ object BridgeNativeMetadata {
                 val session=Session(manager,network,target,socket,deadline,cancelled,requests,bytes,dnsSignal,dnsLatch)
                 if(!done.isActive)return@Runnable
                 val result=try{
-                    val first=session.range(0);val info=parse(first){ offset -> if(!done.isActive)null else session.range(offset) }
-                    Outcome(if(info!=null)"complete" else "unavailable",info,bytes.get(),requests.get())
+                    val first=session.range(0);val parsed=parseDetailed(first){ offset -> if(!done.isActive)null else session.range(offset,SPARSE_LIMIT) }
+                    Outcome(parsed.reason,parsed.info,bytes.get(),requests.get())
                 }catch(e:Refused){Outcome(e.reason,null,bytes.get(),requests.get())}
                  catch(_:Exception){Outcome("io",null,bytes.get(),requests.get())}
                 if(done.isActive)done.resume(result)

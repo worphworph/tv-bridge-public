@@ -51,14 +51,14 @@ jobs:
           mkdir -p testclasses testdex
           javac -source 8 -target 8 -cp "$androidjar" -d testclasses android/UpgradeInstrumentation.java
           "$buildtools/d8" --min-api 26 --lib "$androidjar" --output testdex $(find testclasses -name '*.class')
-          cat > test-manifest.xml <<'XML'
+          cat > AndroidManifest.xml <<'XML'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.tvbridge.releasecheck" android:versionCode="1">
             <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30"/>
             <application android:label="TV Bridge release smoke"/>
             <instrumentation android:name=".UpgradeInstrumentation" android:targetPackage="org.tvbridge.browser.gecko.dev" android:functionalTest="true"/>
           </manifest>
           XML
-          "$buildtools/aapt" package -f -M test-manifest.xml -I "$androidjar" -F "$RUNNER_TEMP/smoke-unsigned.apk"
+          "$buildtools/aapt" package -f -M AndroidManifest.xml -I "$androidjar" -F "$RUNNER_TEMP/smoke-unsigned.apk"
           (cd testdex && zip -q "$RUNNER_TEMP/smoke-unsigned.apk" classes.dex)
           "$buildtools/zipalign" -f 4 "$RUNNER_TEMP/smoke-unsigned.apk" "$RUNNER_TEMP/smoke-aligned.apk"
           "$buildtools/apksigner" sign --ks "$RUNNER_TEMP/emulator.p12" --ks-pass pass:android --ks-key-alias smoke --out emulator/framework-smoke.apk "$RUNNER_TEMP/smoke-aligned.apk"

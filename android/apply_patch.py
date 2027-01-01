@@ -293,8 +293,7 @@ g = replace(g, 'getByName("debug") {', 'getByName("debug") {\n            signin
 # Keep the upstream optimized release variant and its packaging/permission behavior.
 g = replace(g, 'getByName("release") {', 'getByName("release") {\n            applicationIdSuffix = ".dev" // Preserve installed TV Bridge package and data.')
 proguard = root/'app/proguard-rules.pro'
-with proguard.open('a') as rules:
-    rules.write("""
+proguard_text = proguard.read_text() + """
 # TV Bridge dual-engine selection uses literal fully qualified names.
 -keep class com.phlox.tvwebbrowser.webengine.webview.WebViewWebEngine { *; }
 -keep class com.phlox.tvwebbrowser.webengine.gecko.GeckoWebEngine { *; }
@@ -303,7 +302,7 @@ with proguard.open('a') as rules:
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
-""")
+"""
 
 g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.65"')
 g = replace(g, 'versionCode = 88', 'versionCode = 162')
@@ -1559,6 +1558,7 @@ if '--check' in sys.argv[2:]:
     print('Exact upstream overlay anchors verified; no files modified.')
     raise SystemExit(0)
 for path,content in [(application,app),(catalog,catalog_text),(nav_delegate,nd),(url_router,ur),(history_logger,hl),(favicon_test,ft),(browser_controller,bc),(tab_policies,tp),(main,a),(manifest,b),(gradle,g),(settings,s),(common,w),(gecko,k),(delegate,d),(script,js),(webview_engine,wv),(webview_scripts,ws),(history_dao,hd),(history_repo,hr),(download_dao,dd),(download_repo,dr)]: path.write_text(content)
+proguard.write_text(proguard_text)
 for asset in branding_assets:
     target = root/'app/src/main/res'/asset.relative_to(branding_res)
     target.parent.mkdir(parents=True,exist_ok=True)

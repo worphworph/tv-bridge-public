@@ -143,6 +143,7 @@ jobs:
           mapfile -t apks < <(find upstream/app/build/outputs/apk/genericGeckoIncluded/release -name '*arm64-v8a*.apk')
           test "${#apks[@]}" = 1
           cp "${apks[0]}" diagnostic/TV-Bridge-unsigned-arm64.apk
+          cp upstream/app/build/outputs/mapping/genericGeckoIncludedRelease/mapping.txt diagnostic/R8-mapping.txt
           apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
           aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
           test -x "$apksigner"
@@ -187,7 +188,7 @@ jobs:
           from pathlib import Path
           p=Path('upstream/app/build.gradle.kts')
           s=p.read_text().replace('defaultConfig {','testBuildType = "release"\ndefaultConfig {\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',1)
-          s += '\ndependencies {\n    androidTestImplementation("androidx.test:runner:1.7.0")\n    androidTestImplementation("androidx.test.ext:junit:1.3.0")\n}\n'
+          s += '\ndependencies {\n    androidTestImplementation("androidx.test:runner:1.7.0")\n    androidTestImplementation("androidx.test.ext:junit:1.3.0")\n    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.38.0")\n}\n'
           # Android Gradle needs a signed release for its test APK. This key is a
           # runner-local test key; private signing happens only after the public CI gate.
           s=s.replace('signingConfig = if (System.getenv("KEYSTORE_PATH") != null)','signingConfig = if (System.getenv("KEYSTORE_PATH") != null)')
@@ -239,6 +240,7 @@ jobs:
           mapfile -t apks < <(find upstream/app/build/outputs/apk/genericGeckoIncluded/release -name '*arm64-v8a*.apk')
           test "${#apks[@]}" = 1
           cp "${apks[0]}" candidate/TV-Bridge-unsigned-arm64.apk
+          cp diagnostic/R8-mapping.txt candidate/R8-mapping.txt
           apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
           aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
           test -x "$apksigner"

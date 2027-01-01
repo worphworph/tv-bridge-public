@@ -116,11 +116,30 @@ def apply(root, here):
     s = once(p.read_text(), 'class NativePlayer(context: Context) {', '''class NativePlayer(context: Context) : com.phlox.tvwebbrowser.BridgeAudioMute.Target {
     private val bridgeAudioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
+    // null while unmuted; otherwise preserve the user's own audio-track choice
+    private var bridgeAudioDisabledBeforeMute: Boolean? = null
 
     override fun applyAudioMuted(muted: Boolean): Boolean {
         val player = player ?: return true
-        com.phlox.tvwebbrowser.BridgeAudioMute.applyNative(muted,
-            { player.volume = it }, { player.setAudioAttributes(bridgeAudioAttributes, it) })
+        if (muted) {
+            player.volume = 0f
+            player.setAudioAttributes(bridgeAudioAttributes, false)
+            if (bridgeAudioDisabledBeforeMute == null) {
+                bridgeAudioDisabledBeforeMute = C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes
+            }
+            // HDMI encoded passthrough may ignore a scalar volume of zero.
+            // Do not feed any audio track to the sink in mute mode.
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+        } else {
+            bridgeAudioDisabledBeforeMute?.let { disabled ->
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, disabled).build()
+            }
+            bridgeAudioDisabledBeforeMute = null
+            player.setAudioAttributes(bridgeAudioAttributes, true)
+            player.volume = 1f
+        }
         return true
     }''')
     s = once(s, '''            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
@@ -130,6 +149,16 @@ def apply(root, here):
         com.phlox.tvwebbrowser.BridgeAudioMute.register(context, this)''')
     s = once(s, '    fun release() {', '''    fun release() {
         com.phlox.tvwebbrowser.BridgeAudioMute.unregister(this)''')
+    s = once(s, '        val parameters = player.trackSelectionParameters.buildUpon()', '''        val parameters = player.trackSelectionParameters.buildUpon()
+        bridgeAudioDisabledBeforeMute?.let { parameters.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, it) }''')
+    s = once(s, '        player.trackSelectionParameters = parameters.build()', '''        if (bridgeAudioDisabledBeforeMute != null) {
+            bridgeAudioDisabledBeforeMute = C.TRACK_TYPE_AUDIO in parameters.build().disabledTrackTypes
+            parameters.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+        }
+        player.trackSelectionParameters = parameters.build()''')
+    s = once(s, '        player = null\n        video = null', '''        player = null
+        bridgeAudioDisabledBeforeMute = null
+        video = null''')
     p.write_text(s)
 
     # The optional local/remote reader must not make sound or reclaim focus

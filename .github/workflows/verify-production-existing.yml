@@ -1,0 +1,118 @@
+name: V87 exact production emulator gate
+on:
+  push:
+    branches: [v87-production]
+    paths: [".github/workflows/verify-production-existing.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Retrieve only pinned previous production and emulator test APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=worphworph/tv-bridge-public
+          source=c39f4e9a833955795658edbb6de5848f8d1c2894
+          test "$(git diff --name-only "$source" HEAD | sort)" = "$(printf '%s\n' '.github/workflows/verify-production-existing.yml' 'android/UpgradeInstrumentation.java' 'android/framework-upgrade-smoke.sh' | sort)"
+          gh api "repos/$repo/actions/runs/53179557445" | jq -e --arg src "$source" '.head_sha==$src and .status=="completed"'
+          gh api "repos/$repo/actions/jobs/164679915514" | jq -e '[.steps[]|select(.name=="Run Android tests" or .name=="Build unsigned optimized Android release APK" or .name=="Prepare V85 exact baseline and optimized V87 emulator test" or .name=="Run python3 -m unittest discover -s tests -p '\''test_*.py'\''" or .name=="Assemble pinned scriptlets and run native tests")|select(.conclusion=="success")]|length>=4'
+          gh api "repos/$repo/actions/artifacts/18418760157/zip" > "$RUNNER_TEMP/arm64.zip"
+          gh api "repos/$repo/actions/artifacts/18418560454/zip" > "$RUNNER_TEMP/emulator.zip"
+          echo "fca36d96e704642c2d2289152007be4ca9021ecb61068198721753901899aa20  $RUNNER_TEMP/arm64.zip" | sha256sum -c
+          echo "3a09c9bb0c79e85902f89b4aa01af1beeae0e8489133f7b93cf2c3140a7105e3  $RUNNER_TEMP/emulator.zip" | sha256sum -c
+          mkdir -p original emulator
+          unzip -q "$RUNNER_TEMP/arm64.zip" -d original
+          unzip -q "$RUNNER_TEMP/emulator.zip" -d emulator
+          ls original emulator
+          (cd original && sha256sum -c SHA256SUMS)
+          test "$(cat original/TV_BRIDGE_COMMIT.txt)" = "$source"
+          find emulator -type f -name '*.apk' -print
+      - name: Build test-only Java instrumentation and re-sign emulator APKs
+        run: |
+          set -euo pipefail
+          sdkbin=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -1)
+          if [ -n "$sdkbin" ]; then echo "$(dirname "$sdkbin")" >> "$GITHUB_PATH"; fi
+          buildtools=$(dirname "$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)")
+          androidjar=$(find "$ANDROID_HOME/platforms" -type f -name android.jar | sort -V | tail -1)
+          test -f "$androidjar"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/emulator.p12" -storepass android -keypass android -alias smoke -keyalg RSA -keysize 2048 -validity 3 -dname "CN=Emulator only"
+          mkdir -p testclasses testdex
+          javac -source 8 -target 8 -cp "$androidjar" -d testclasses android/UpgradeInstrumentation.java
+          "$buildtools/d8" --min-api 26 --lib "$androidjar" --output testdex $(find testclasses -name '*.class')
+          cat > test-manifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.tvbridge.releasecheck" android:versionCode="1">
+            <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30"/>
+            <application android:label="TV Bridge release smoke"/>
+            <instrumentation android:name=".UpgradeInstrumentation" android:targetPackage="org.tvbridge.browser.gecko.dev" android:functionalTest="true"/>
+          </manifest>
+          XML
+          "$buildtools/aapt" package -f -M test-manifest.xml -I "$androidjar" -F "$RUNNER_TEMP/smoke-unsigned.apk"
+          (cd testdex && zip -q "$RUNNER_TEMP/smoke-unsigned.apk" classes.dex)
+          "$buildtools/zipalign" -f 4 "$RUNNER_TEMP/smoke-unsigned.apk" "$RUNNER_TEMP/smoke-aligned.apk"
+          "$buildtools/apksigner" sign --ks "$RUNNER_TEMP/emulator.p12" --ks-pass pass:android --ks-key-alias smoke --out emulator/framework-smoke.apk "$RUNNER_TEMP/smoke-aligned.apk"
+          for v in baseline production; do
+            f=$(find emulator -type f -name "$v-signed.apk" | head -1)
+            test -f "$f"
+            "$buildtools/apksigner" sign --ks "$RUNNER_TEMP/emulator.p12" --ks-pass pass:android --ks-key-alias smoke --out "emulator/$v-resigned.apk" "$f"
+            "$buildtools/apksigner" verify --print-certs "emulator/$v-resigned.apk"
+          done
+      - name: Enable emulator KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          disable-animations: true
+          script: bash android/framework-upgrade-smoke.sh
+      - name: Verify original ARM64 release and publish tested candidate
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
+          apk=original/TV-Bridge-unsigned-arm64.apk
+          ! "$apksigner" verify "$apk" >/dev/null 2>&1
+          "$aapt" dump badging "$apk" > original/APK_BADGING.txt
+          grep -F "package: name='org.tvbridge.browser.gecko.dev' versionCode='162'" original/APK_BADGING.txt
+          ! grep -F "application-debuggable" original/APK_BADGING.txt
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('original/TV-Bridge-unsigned-arm64.apk') as z:
+              assert z.testzip() is None
+              assert 'lib/arm64-v8a/libtvbridge_adblock.so' in z.namelist()
+              assert 'assets/notices/tvbridge-public.json' in z.namelist()
+          PY
+          mkdir -p candidate
+          cp original/{TV-Bridge-unsigned-arm64.apk,SHA256SUMS,TV_BRIDGE_COMMIT.txt,UPSTREAM_COMMIT.txt,APK_BADGING.txt,UPSTREAM_LICENSE.md,R8-mapping.txt} candidate/
+          printf '%s\n' 'Public source run 53179557445; exact original release candidate; Android 11 framework smoke passed.' > candidate/VERIFICATION.txt
+          (cd candidate && sha256sum -c SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TV-Bridge-unsigned-arm64
+          path: candidate/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: V87-framework-smoke-logs
+          path: emulator/*.log
+          retention-days: 1
+          if-no-files-found: ignore

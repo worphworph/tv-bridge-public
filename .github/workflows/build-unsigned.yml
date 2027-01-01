@@ -285,6 +285,17 @@ jobs:
           path: candidate/
           retention-days: 1
           if-no-files-found: error
+      - name: Preserve emulator crash evidence and test-only APKs on failure
+        if: failure() && steps.preserve.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: V87-emulator-diagnostic
+          path: |
+            emulator/*-signed.apk
+            emulator/*-startup.log
+            emulator/final-logcat.txt
+          retention-days: 1
+          if-no-files-found: ignore
       - name: Preserve diagnostic candidate after failed tests or verification
         if: failure() && steps.preserve.outcome == 'success'
         uses: actions/upload-artifact@v4

@@ -239,7 +239,7 @@ app = replace(app, '    override fun onActivityResumed(activity: Activity) {}', 
         if (activity is MainActivity) com.phlox.tvwebbrowser.activity.main.BridgeEngineSelection.showNotice(activity)
     }''')
 s = settings.read_text()
-# Keep the release number visible at the top of About. V85 = Android versionCode 160.
+# Keep the release number visible at the top of About. V87 production = Android versionCode 162.
 # The offset preserves the existing sequential TV Bridge release numbering.
 s = replace(s, 'Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),',
     'Row.Info(Key.INFO, "TV Bridge V${com.phlox.tvwebbrowser.BuildConfig.VERSION_CODE - 75}",')
@@ -289,8 +289,24 @@ s = replace(s, '    private fun advancedSections(): List<Section> {\n        val
 ''')
 g = replace(g, '    signingConfigs {', '    packaging { jniLibs { useLegacyPackaging = true } }\n\n    signingConfigs {')
 g = replace(g, 'getByName("debug") {', 'getByName("debug") {\n            signingConfig = null // Public CI builds unsigned; sign separately in a private environment.')
-g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.63"')
-g = replace(g, 'versionCode = 88', 'versionCode = 160')
+# Production APK must be an in-place update of the historically debug-suffixed package.
+# Keep the upstream optimized release variant and its packaging/permission behavior.
+g = replace(g, 'getByName("release") {', 'getByName("release") {\n            applicationIdSuffix = ".dev" // Preserve installed TV Bridge package and data.')
+proguard = root/'app/proguard-rules.pro'
+with proguard.open('a') as rules:
+    rules.write("""
+# TV Bridge dual-engine selection uses literal fully qualified names.
+-keep class com.phlox.tvwebbrowser.webengine.webview.WebViewWebEngine { *; }
+-keep class com.phlox.tvwebbrowser.webengine.gecko.GeckoWebEngine { *; }
+# Rust JNI exports use the Java class and method names.
+-keep class com.phlox.tvwebbrowser.browser.adblock.BridgeRustNative { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+""")
+
+g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.65"')
+g = replace(g, 'versionCode = 88', 'versionCode = 162')
 # Use the trusted existing Gecko content-script port, not arbitrary page JS.
 common = root/'app/common/src/main/java/com/phlox/tvwebbrowser/webengine/WebEngine.kt'
 gecko = root/'app/gecko/src/main/java/com/phlox/tvwebbrowser/webengine/gecko/GeckoWebEngine.kt'

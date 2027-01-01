@@ -36,7 +36,8 @@ class OverlayTests(unittest.TestCase):
         b.write_text('    <queries>\n    </queries>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\nandroid:icon="@mipmap/ic_launcher"\n        android:label="@string/app_name"\nandroid:icon="@mipmap/ic_launcher"\nandroid:label="@string/app_name_short"\nandroid:banner="@mipmap/banner"\n        <!-- the built-in player in a picture-in-picture window\n')
         g.write_text('applicationId = "com.phlox.tvwebbrowser"\nbuildConfigField("Boolean", "BUILT_IN_AUTO_UPDATE", "true")\n')
         with g.open('a') as f:
-            f.write('versionName = "3.2.0"\nversionCode = 88\n    signingConfigs {\ngetByName("debug") {\ndependencies {\n}\n')
+            f.write('versionName = "3.2.0"\nversionCode = 88\n    signingConfigs {\ngetByName("debug") {\ngetByName("release") {\ndependencies {\n}\n')
+        (root/'app/proguard-rules.pro').write_text('# upstream rules\n')
         (a.parent/'TvShell.kt').write_text('        vb.vPopupMenu.show(vb.vActionBar.moreButton, items, alignEnd = true, endAlignTo = vb.vActionBar.functionsGroup,')
         with (a.parent/'TvShell.kt').open('a') as f:
             f.write('\n        vb.vCursorMenu.show(tab, uiHost, cursorDrawer, baseUri, linkUri, srcUri, title, altText, textContent, x, y)')

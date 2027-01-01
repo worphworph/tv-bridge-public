@@ -239,7 +239,7 @@ app = replace(app, '    override fun onActivityResumed(activity: Activity) {}', 
         if (activity is MainActivity) com.phlox.tvwebbrowser.activity.main.BridgeEngineSelection.showNotice(activity)
     }''')
 s = settings.read_text()
-# Keep the release number visible at the top of About. V84 = Android versionCode 159.
+# Keep the release number visible at the top of About. V85 = Android versionCode 160.
 # The offset preserves the existing sequential TV Bridge release numbering.
 s = replace(s, 'Row.Info(Key.INFO, string(R.string.web_browser_optimized_for_tvs),',
     'Row.Info(Key.INFO, "TV Bridge V${com.phlox.tvwebbrowser.BuildConfig.VERSION_CODE - 75}",')
@@ -289,8 +289,8 @@ s = replace(s, '    private fun advancedSections(): List<Section> {\n        val
 ''')
 g = replace(g, '    signingConfigs {', '    packaging { jniLibs { useLegacyPackaging = true } }\n\n    signingConfigs {')
 g = replace(g, 'getByName("debug") {', 'getByName("debug") {\n            signingConfig = null // Public CI builds unsigned; sign separately in a private environment.')
-g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.62"')
-g = replace(g, 'versionCode = 88', 'versionCode = 159')
+g = replace(g, 'versionName = "3.2.0"', 'versionName = "3.2.0-tvbridge.63"')
+g = replace(g, 'versionCode = 88', 'versionCode = 160')
 # Use the trusted existing Gecko content-script port, not arbitrary page JS.
 common = root/'app/common/src/main/java/com/phlox/tvwebbrowser/webengine/WebEngine.kt'
 gecko = root/'app/gecko/src/main/java/com/phlox/tvwebbrowser/webengine/gecko/GeckoWebEngine.kt'
@@ -2228,4 +2228,6 @@ if '--synthetic-v57-fixture' not in sys.argv[2:]:
     v80_cookies_overlay.apply(root, here)
     import v81_native_metadata_overlay
     v81_native_metadata_overlay.apply(root, here)
+    import audio_mute_overlay
+    audio_mute_overlay.apply(root, here)
 print('TV Bridge overlay applied. Original update channel disabled.')

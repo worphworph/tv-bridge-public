@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_audio_mute">Mute TV Bridge</string>
+    <string name="bridge_audio_unmute">Enable TV Bridge sound</string>
+    <string name="bridge_audio_save_failed">Could not save the sound setting.</string>
+    <string name="bridge_audio_unavailable">This web engine does not support audio muting.</string>
+</resources>
